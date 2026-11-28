@@ -3,9 +3,10 @@
 **Download der neuesten Version:** https://github.com/mohnstollen/regenradar/releases/latest/download/wetter.apk
 
 Der Link zeigt immer auf das neueste Release. In der App: Einstellungen → App → „Nach Updates suchen“ (fragt die GitHub-API
-nach dem neuesten Release, zeigt die Neuerungen und lädt bei Bedarf die APK). Beim Start prüft sie außerdem einmal am Tag. Der Workflow `.github/workflows/release-apk.yml` legt es automatisch an,
-sobald eine neue `wetter-<version>.apk` auf `main` landet. Ein manueller Start ist unter Actions → „APK
-veröffentlichen“ → „Run workflow“ möglich. Die APK installiert sich als Update über eine vorhandene Version.
+nach dem neuesten Release, zeigt die Neuerungen und lädt bei Bedarf die APK). Beim Start prüft sie außerdem einmal am Tag.
+Der Workflow `.github/workflows/release-apk.yml` baut die APK und legt das Release automatisch an, sobald eine neue
+`APP_VERSION` in `wetter/app.js` auf `main` landet (siehe [Automatisch bauen](#automatisch-bauen)). Die APK installiert sich
+als Update über eine vorhandene Version.
 
 Diese WebView-Hülle packt die PWA aus `../wetter` in eine APK. Die Web-Dateien liegen in der APK
 und werden unter `https://appassets.androidplatform.net/` ausgeliefert. Das ist ein sicherer Kontext,
@@ -135,3 +136,24 @@ in `~/.cache/wetter-android`). Das Ergebnis ist `wetter-<version>.apk`; die
 Version kommt aus `APP_VERSION` in `wetter/app.js`. Signiert wird mit `$KEYSTORE`
 (Standard: `~/.android/wetter.jks`). Gibt es den Schlüssel noch nicht, wird er neu erzeugt. Für Updates
 über eine installierte Version muss die APK mit **demselben** Schlüssel signiert sein.
+
+## Automatisch bauen
+
+Die APK wird nicht mehr eingecheckt. Bei jedem Push auf `main`, der `wetter/` oder `wetter-android/` ändert, liest
+der Workflow `.github/workflows/release-apk.yml` die `APP_VERSION`. Gibt es dazu noch kein Release `v<version>`, baut er
+die APK mit `build.sh`, prüft die Signatur und veröffentlicht sie samt Abschnitt „Neu in <Haupt.Neben>“ aus
+`wetter/README.md` als Release-Notizen. Ohne neue Version passiert nichts. Eine vorhandene Version lässt sich unter
+Actions → „APK bauen und veröffentlichen“ → „Run workflow“ mit „neu bauen“ ersetzen.
+
+Signiert wird mit dem bisherigen Schlüssel. Dafür einmalig als Repository-Geheimnis hinterlegen
+(Settings → Secrets and variables → Actions oder mit der GitHub-CLI):
+
+```sh
+base64 -w0 ~/.android/wetter.jks | gh secret set WETTER_KEYSTORE -R mohnstollen/regenradar
+# nur falls nicht das Standardpasswort aus build.sh verwendet wird:
+gh secret set WETTER_KEYSTORE_PASS -R mohnstollen/regenradar
+```
+
+Der Workflow vergleicht das Zertifikat der gebauten APK mit dem der bisherigen Releases (SHA-256 `776bb9d9…5ad815`,
+`CERT_SHA256` im Workflow) und bricht ab, wenn es nicht passt. Mit einem anderen Schlüssel ließe sich die App nicht als
+Update installieren. Den Schlüssel deshalb weiter sicher aufbewahren.

@@ -1,43 +1,145 @@
-# Veröffentlicht die Android-APK als GitHub-Release, sobald eine neue Version auf main landet.
+# Baut die Android-APK aus wetter/ und wetter-android/ und veröffentlicht sie als GitHub-Release,
+# sobald auf main eine neue APP_VERSION (wetter/app.js) ankommt. Gibt es das Release zur Version schon,
+# passiert nichts (neu bauen: Actions → „APK bauen und veröffentlichen“ → „Run workflow“ mit „neu bauen“).
 # Fester Link auf die jeweils neueste Version:
 #   https://github.com/mohnstollen/regenradar/releases/latest/download/wetter.apk
-name: APK veröffentlichen
+#
+# Signiert wird mit dem bisherigen Schlüssel aus dem Repository-Geheimnis WETTER_KEYSTORE (Base64 der .jks-Datei),
+# Passwort optional in WETTER_KEYSTORE_PASS (sonst das Standardpasswort aus build.sh). Einrichtung: wetter-android/README.md.
+# Ein anderer Schlüssel wird nie veröffentlicht: Installierte Apps ließen sich damit nicht mehr aktualisieren.
+name: APK bauen und veröffentlichen
 
 on:
   push:
     branches: [main]
-    paths: ['wetter-android/wetter-*.apk']
+    paths:
+      - 'wetter/**'
+      - 'wetter-android/**'
+      - '.github/workflows/release-apk.yml'
   workflow_dispatch:
+    inputs:
+      neu_bauen:
+        description: 'Auch bauen, wenn es das Release zu dieser Version schon gibt (APK wird ersetzt)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
+env:
+  # SHA-256 des Signierzertifikats aller bisherigen Releases (CN=Wetter-App)
+  CERT_SHA256: 776bb9d993a61d4844b1971e9b4b364e2f0a8114ac1cbd7eae3847e7045ad815
+  BUILD_TOOLS_ZIP: build-tools_r36.1_linux.zip
+  BUILD_TOOLS_SHA256: a7b5889e4a79fcf3b0976bef40d401f4240fb1eed891d9d91169da1111e11d78
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Version bestimmen
         id: v
-        run: |
-          apk=$(ls wetter-android/wetter-*.apk | sort -V | tail -1)
-          ver=${apk##*/wetter-}; ver=${ver%.apk}
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "ver=$ver" >> "$GITHUB_OUTPUT"
-          # Release-Notizen: Abschnitt „Neu in <Haupt.Neben>“ aus wetter/README.md
-          awk -v h="## Neu in ${ver%.*}" '$0 == h {on = 1; next} /^## / {on = 0} on' wetter/README.md > notes.md
-          printf '\nDownload: [wetter.apk](https://github.com/%s/releases/latest/download/wetter.apk) – installiert sich als Update über eine vorhandene Version.\n' "$GITHUB_REPOSITORY" >> notes.md
-
-      - name: Release anlegen oder aktualisieren
         env:
           GH_TOKEN: ${{ github.token }}
-          APK: ${{ steps.v.outputs.apk }}
-          VER: ${{ steps.v.outputs.ver }}
+          NEU_BAUEN: ${{ inputs.neu_bauen || false }}
         run: |
-          cp "$APK" wetter.apk
-          if gh release view "v$VER" > /dev/null 2>&1; then
-            gh release upload "v$VER" wetter.apk "$APK" --clobber
+          ver=$(sed -n "s/^const APP_VERSION = '\([0-9.]*\)'.*/\1/p" wetter/app.js)
+          [ -n "$ver" ] || { echo "::error::APP_VERSION in wetter/app.js nicht gefunden"; exit 1; }
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          if gh release view "v$ver" > /dev/null 2>&1; then
+            echo "vorhanden=1" >> "$GITHUB_OUTPUT"
+            if [ "$NEU_BAUEN" = "true" ]; then
+              echo "Release v$ver gibt es schon – wird neu gebaut und ersetzt."
+              echo "bauen=1" >> "$GITHUB_OUTPUT"
+            else
+              echo "Release v$ver gibt es schon – nichts zu tun."
+              echo "bauen=0" >> "$GITHUB_OUTPUT"
+            fi
           else
-            gh release create "v$VER" wetter.apk "$APK" --title "Wetter $VER" --notes-file notes.md --latest
+            echo "Neue Version $ver – wird gebaut."
+            echo "vorhanden=0" >> "$GITHUB_OUTPUT"
+            echo "bauen=1" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Signierschlüssel bereitstellen
+        if: steps.v.outputs.bauen == '1'
+        env:
+          WETTER_KEYSTORE: ${{ secrets.WETTER_KEYSTORE }}
+        run: |
+          if [ -z "$WETTER_KEYSTORE" ]; then
+            echo "::error::Repository-Geheimnis WETTER_KEYSTORE fehlt – Einrichtung siehe wetter-android/README.md, Abschnitt „Automatisch bauen“."
+            exit 1
+          fi
+          printf '%s' "$WETTER_KEYSTORE" | base64 -d > "$RUNNER_TEMP/wetter.jks"
+          echo "KEYSTORE=$RUNNER_TEMP/wetter.jks" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        if: steps.v.outputs.bauen == '1'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Zwischenspeicher (Build-Tools, android-all)
+        if: steps.v.outputs.bauen == '1'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/android-build-tools
+            ~/.cache/wetter-android
+          key: android-${{ env.BUILD_TOOLS_ZIP }}-${{ hashFiles('wetter-android/build.sh') }}
+          restore-keys: android-${{ env.BUILD_TOOLS_ZIP }}-
+
+      - name: Android-Build-Tools
+        if: steps.v.outputs.bauen == '1'
+        run: |
+          [ -x ~/android-build-tools/android-16/d8 ] && exit 0
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/$BUILD_TOOLS_ZIP" "https://dl.google.com/android/repository/$BUILD_TOOLS_ZIP"
+          echo "$BUILD_TOOLS_SHA256  $RUNNER_TEMP/$BUILD_TOOLS_ZIP" | sha256sum -c --quiet
+          unzip -q "$RUNNER_TEMP/$BUILD_TOOLS_ZIP" -d ~/android-build-tools
+
+      - name: APK bauen
+        if: steps.v.outputs.bauen == '1'
+        env:
+          KEYSTORE_PASS: ${{ secrets.WETTER_KEYSTORE_PASS }}
+        run: wetter-android/build.sh
+
+      - name: Signatur prüfen
+        if: steps.v.outputs.bauen == '1'
+        env:
+          APK: wetter-android/wetter-${{ steps.v.outputs.ver }}.apk
+        run: |
+          ist=$(~/android-build-tools/android-16/apksigner verify --print-certs "$APK" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [ "$ist" != "$CERT_SHA256" ]; then
+            echo "::error::APK ist mit einem anderen Schlüssel signiert ($ist) als die bisherigen Releases ($CERT_SHA256) – sie ließe sich nicht als Update installieren. WETTER_KEYSTORE prüfen."
+            exit 1
+          fi
+          echo "Signatur passt zu den bisherigen Releases."
+
+      - name: Release anlegen oder aktualisieren
+        if: steps.v.outputs.bauen == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.v.outputs.ver }}
+          VORHANDEN: ${{ steps.v.outputs.vorhanden }}
+        run: |
+          apk=wetter-android/wetter-$VER.apk
+          cp "$apk" wetter.apk
+          if [ "$VORHANDEN" = "1" ]; then
+            gh release upload "v$VER" wetter.apk "$apk" --clobber
+          else
+            # Release-Notizen: Abschnitt „Neu in <Haupt.Neben>“ aus wetter/README.md
+            awk -v h="## Neu in ${VER%.*}" '$0 == h {on = 1; next} /^## / {on = 0} on' wetter/README.md > notes.md
+            printf '\nDownload: [wetter.apk](https://github.com/%s/releases/latest/download/wetter.apk) – installiert sich als Update über eine vorhandene Version.\n' "$GITHUB_REPOSITORY" >> notes.md
+            gh release create "v$VER" wetter.apk "$apk" --target "$GITHUB_SHA" --title "Wetter $VER" --notes-file notes.md --latest
+          fi
+
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/wetter.jks"
