@@ -8,6 +8,9 @@
   Ein Band unter dem Regler zeigt die Abschnitte und hebt das aktive Modell hervor. Liefert ein Modell keine Daten (Fehler,
   Ort außerhalb des Modellgebiets), springt die App auf das nächste der Kette.
 - Ein fest gewähltes Modell bleibt möglich; reicht es für den Zeitraum nicht, wird wie bisher auf ein längeres ausgewichen.
+- **Android-App: neuer Signierschlüssel.** Die APK baut und signiert jetzt GitHub selbst. Der bisherige Schlüssel ist
+  verloren, deshalb lässt sich 3.26.0 nicht als Update über 3.23.0 oder älter installieren: alte App einmal deinstallieren,
+  dann diese installieren (Einstellungen, Favoriten und Widgets neu einrichten). Spätere Updates laufen wieder normal.
 
 ## Neu in 3.25
 - Karte: neuer Reiter „Schnee“ – Schneehöhe flächig für Europa, eingefärbt in Stufen (1, 5, 10, 20, 50, 100, 200 cm).
