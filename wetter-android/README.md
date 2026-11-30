@@ -3,9 +3,22 @@
 **Download der neuesten Version:** https://github.com/mohnstollen/regenradar/releases/latest/download/wetter.apk
 
 Der Link zeigt immer auf das neueste Release. In der App: Einstellungen → App → „Nach Updates suchen“ (fragt die GitHub-API
-nach dem neuesten Release, zeigt die Neuerungen und lädt bei Bedarf die APK). Beim Start prüft sie außerdem einmal am Tag. Der Workflow `.github/workflows/release-apk.yml` legt es automatisch an,
-sobald eine neue `wetter-<version>.apk` auf `main` landet. Ein manueller Start ist unter Actions → „APK
-veröffentlichen“ → „Run workflow“ möglich. Die APK installiert sich als Update über eine vorhandene Version.
+nach dem neuesten Release, zeigt die Neuerungen und lädt bei Bedarf die APK). Beim Start prüft sie außerdem einmal am Tag. Der Workflow `.github/workflows/release-apk.yml` baut, signiert und
+veröffentlicht die APK automatisch, sobald eine neue Version (`APP_VERSION` in `wetter/app.js`) auf `main` landet. Gibt es
+das Release zur Version schon, tut er nichts. Ein manueller Start ist unter Actions → „APK veröffentlichen“ → „Run workflow“
+möglich. Die APK installiert sich als Update über eine vorhandene Version mit demselben Schlüssel.
+
+**Signierschlüssel:** liegt nur als Repository-Secret bei GitHub (Settings → Secrets and variables → Actions):
+`ANDROID_KEYSTORE_B64` (Keystore mit Alias `wetter`, base64) und `ANDROID_KEYSTORE_PASS`. Eine Sicherung des Keystores
+gehört an einen sicheren Ort (z. B. Passwortmanager) – ohne ihn lassen sich keine Updates mehr ausliefern. Ab 3.26.0 gilt
+ein neuer Schlüssel; der bis 3.23.0 verwendete ist verloren, ältere Installationen müssen einmal deinstalliert werden.
+
+Schlüssel anlegen (einmalig, Rechner mit Java):
+
+```sh
+keytool -genkeypair -keystore wetter-release.jks -alias wetter -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Wetter-App"
+base64 -w0 wetter-release.jks > wetter-release.b64   # Inhalt → Secret ANDROID_KEYSTORE_B64, Passwort → ANDROID_KEYSTORE_PASS
+```
 
 Diese WebView-Hülle packt die PWA aus `../wetter` in eine APK. Die Web-Dateien liegen in der APK
 und werden unter `https://appassets.androidplatform.net/` ausgeliefert. Das ist ein sicherer Kontext,

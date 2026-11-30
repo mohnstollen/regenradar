@@ -6,6 +6,8 @@
 #     Das Skript sucht sie in $ANDROID_BUILD_TOOLS (Standard ~/android-build-tools/android-16). Dazu: apt install default-jdk-headless unzip
 #   Als Android-API 34 (Ressourcen und Java) dient Robolectrics android-all – wird einmalig von Maven Central geladen (~140 MB).
 #   Signierschlüssel: $KEYSTORE (Standard ~/.android/wetter.jks, wird bei Bedarf erzeugt), Passwort $KEYSTORE_PASS
+#   REQUIRE_KEYSTORE=1: abbrechen statt einen neuen Schlüssel zu erzeugen (GitHub-Action)
+#   Veröffentlicht wird von .github/workflows/release-apk.yml – lokal gebaute APKs nicht committen
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,7 +22,7 @@ ANDROID_ALL_VERSION=14-robolectric-10818077
 ANDROID_ALL_SHA1=94b1490a891e9be559aa35c87cd8a0c163f32d83
 ANDROID_ALL=${ANDROID_ALL:-$HOME/.cache/wetter-android/android-all-$ANDROID_ALL_VERSION.jar}
 KEYSTORE=${KEYSTORE:-$HOME/.android/wetter.jks}
-KEYSTORE_PASS=${KEYSTORE_PASS:-wetter-app}
+export KEYSTORE_PASS=${KEYSTORE_PASS:-wetter-app}
 WEB=../wetter
 OUT=build
 
@@ -65,13 +67,14 @@ fi
 
 # Ausrichten und signieren
 if [ ! -f "$KEYSTORE" ]; then
+  [ "${REQUIRE_KEYSTORE:-}" = 1 ] && { echo "Signierschlüssel fehlt: $KEYSTORE" >&2; exit 1; }
   mkdir -p "$(dirname "$KEYSTORE")"
   keytool -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" -alias wetter \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Wetter-App" 2>/dev/null
   echo "Neuer Signierschlüssel: $KEYSTORE (für Updates aufbewahren!)"
 fi
 zipalign -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
-apksigner sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" --out "wetter-$VERSION.apk" "$OUT/aligned.apk"
+apksigner sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASS --out "wetter-$VERSION.apk" "$OUT/aligned.apk"
 rm -f "wetter-$VERSION.apk.idsig"
 apksigner verify "wetter-$VERSION.apk"
 echo "Fertig: $(pwd)/wetter-$VERSION.apk"
