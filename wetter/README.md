@@ -1,4 +1,13 @@
-# Wetter-App (PWA) – Version 3.26.0
+# Wetter-App (PWA) – Version 3.27.0
+
+## Neu in 3.27
+- Orte außerhalb Europas (z. B. Antarktis): Gibt es keine Messstation in der Nähe (Bright Sky liefert dann 404), zeigt
+  „Aktuell“ Modellwerte von Open-Meteo statt der Werte des vorher gewählten Orts. Sind auch die nicht abrufbar, werden die
+  Kacheln geleert, statt alte Werte stehen zu lassen. Die Herkunft steht unten im Abschnitt („Modellwerte · keine Messstation“).
+- 10-Tage-Übersicht: Liefert DWD MOSMIX für den Ort nichts, springt die App auf ECMWF IFS (weltweit) zurück.
+- Schnee-Kachel: Auf Gletschern und Eisschilden setzt ICON pauschal mehrere Meter Schneehöhe (z. B. 40 m); statt
+  „4.000 cm“ steht dort jetzt „Gletscher / Eisschild“.
+- Luftqualität: Außerhalb Europas nennt die Kachel die gröbere Auflösung (CAMS global, ca. 45 km statt ca. 11 km).
 
 ## Neu in 3.26
 - Vorhersagediagramm: Statt der festen Knöpfe (12 h … 10 T) wählt ein Schieberegler den Zeitraum in 15 Stufen von 6 Stunden
