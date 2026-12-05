@@ -11,7 +11,7 @@
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.26.0';
+const APP_VERSION = '3.27.0';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
@@ -544,6 +544,13 @@ function renderSnow() {
   const morning = new Date(now); morning.setHours(7, 0, 0, 0); if (morning.getTime() <= now) morning.setDate(morning.getDate() + 1);
   const m = rows.find(r => r.t === morning.getTime() && r.sd != null), mDepth = m ? m.sd * 100 : null;
   const cm = (v) => `${fmt(v, v < 10 ? 1 : 0)} cm`;
+  // Gletscher und Eisschilde: ICON setzt dort pauschal eine Schneehöhe von mehreren Metern (z. B. 40 m) – keine echte Messgröße
+  if (depth >= 1000) {
+    el.innerHTML = tile('Schnee', `<small>Gletscher / Eisschild</small>`,
+      `<div class="tsub">${fresh >= 0.5 ? `Neuschnee in 24 h: <b>${cm(fresh)}</b>` : 'kein Neuschnee in den nächsten 24 h'}</div>`
+      + `<div class="tsub muted">dauerhaft schnee- und eisbedeckt · das Modell setzt hier pauschal ${fmt(depth / 100, 0)} m</div>`, `<span class="snowico">${I('snowflake')}</span>`);
+    el.hidden = false; return;
+  }
   el.innerHTML = tile('Schnee', depth >= 0.5 ? `${fmt(depth, depth < 10 ? 1 : 0)}<small> cm Schneehöhe</small>` : `<small>keine Schneedecke</small>`,
     `<div class="tsub">${fresh >= 0.5 ? `Neuschnee in 24 h: <b>${cm(fresh)}</b>` : 'kein Neuschnee in den nächsten 24 h'}</div>`
     + (mDepth != null && Math.abs(mDepth - depth) >= 0.5 ? `<div class="tsub muted">${dayStart(morning.getTime()) === dayStart(now) ? 'heute' : 'morgen'} früh ${mDepth >= 0.5 ? cm(mDepth) : 'schneefrei'}</div>` : '')
@@ -621,6 +628,8 @@ function renderInsight() {
 // Luftqualität am Ort: Europäischer Luftqualitätsindex (EAQI) aus dem CAMS-Modell über Open-Meteo – Modellwerte, keine Messung
 const AQI_STEPS = [[20, 'gut', '#50c8a0'], [40, 'ausreichend', '#a0d050'], [60, 'mäßig', '#f0c020'], [80, 'schlecht', '#f07830'], [100, 'sehr schlecht', '#d02040'], [Infinity, 'extrem schlecht', '#801860']];
 const aqiStep = (v) => AQI_STEPS.findIndex(s => v <= s[0]);
+// Open-Meteo nimmt innerhalb des Europa-Gebiets CAMS Europa (ca. 11 km), sonst CAMS global (ca. 45 km) – grobe Abschätzung über die Gebietsgrenzen
+const aqRes = (lat, lon) => lat >= 30 && lat <= 72 && lon >= -25 && lon <= 45 ? { global: false, txt: 'Europa (ca. 11 km)' } : { global: true, txt: 'global (ca. 45 km)' };
 // Detailfenster: Verlauf der letzten 3 und nächsten 3 Tage, Schadstoffe mit WHO-Richtwerten (2021), Empfehlung
 const AQI_ADVICE = ['Gute Luft – ideal für Aktivitäten im Freien.', 'Ausreichende Luftqualität – Aktivitäten im Freien ohne Einschränkung.',
   'Empfindliche Personen sollten lange oder anstrengende Aktivitäten im Freien eher verkürzen.', 'Anstrengende Aktivitäten im Freien reduzieren, besonders bei Asthma oder Herz-Kreislauf-Beschwerden.',
@@ -656,7 +665,7 @@ async function openAirDialog() {
       + `<div class="muted">Europäischer Luftqualitätsindex${main ? ` · Hauptschadstoff: ${main[1].replace(/^\S+ /, '')}` : ''}</div></div></div>`
       + `<p>${AQI_ADVICE[i]}</p><h4>Verlauf</h4><div class="muted">letzte 3 und nächste 3 Tage</div>${airTrend(t, h.european_aqi || [], now)}`
       + `<h4>Schadstoffe</h4>${rows}`
-      + `<p class="muted">Modellwerte aus dem Copernicus-Dienst CAMS (über Open-Meteo), keine Messung. Richtwerte: WHO-Leitlinien 2021.</p>`;
+      + `<p class="muted">Modellwerte aus dem Copernicus-Dienst CAMS ${aqRes(S.loc.lat, S.loc.lon).txt} über Open-Meteo, keine Messung – für diesen Ort berechnet, aber über eine Gitterzelle gemittelt. Richtwerte: WHO-Leitlinien 2021.</p>`;
   } catch (e) { body.className = 'small muted'; body.textContent = `Luftqualität nicht abrufbar (${e.message}).`; }
 }
 function airTrend(t, v, now) {
@@ -688,14 +697,52 @@ async function loadAir(lat, lon) {
   const worst = rest.length ? aqiStep(Math.max(...rest)) : i;
   const val = (k, label) => c[k] != null ? `${label} ${fmt(c[k], 0)}` : '';
   const parts = [val('pm2_5', 'PM2,5'), val('pm10', 'PM10'), val('nitrogen_dioxide', 'NO₂'), val('ozone', 'O₃')].filter(Boolean);
+  const res = aqRes(lat, lon);
   el.innerHTML = tile('Luftqualität', `${fmt(c.european_aqi, 0)} <small style="color:${col}">${name}</small>`,
     `<div class="aqbar"><b style="left:${Math.min(100, c.european_aqi).toFixed(1)}%;background:${col}"></b></div>`
-    + `<div class="tsub muted">${worst > i ? `später bis <b>${AQI_STEPS[worst][1]}</b> · ` : ''}${parts.length ? `${parts.join(' · ')} µg/m³` : ''}</div>`);
+    + `<div class="tsub muted">${worst > i ? `später bis <b>${AQI_STEPS[worst][1]}</b> · ` : ''}${parts.length ? `${parts.join(' · ')} µg/m³` : ''}</div>`
+    + (res.global ? `<div class="tsub muted">Modellwert ${res.txt}</div>` : ''));
   el.innerHTML += `<span class="tmore">Details ›</span>`;
-  el.title = 'Antippen für Verlauf und Schadstoffe – Europäischer Luftqualitätsindex aus dem Copernicus-Modell CAMS (Modellwerte, keine Messung)';
+  el.title = `Antippen für Verlauf und Schadstoffe – Europäischer Luftqualitätsindex aus dem Copernicus-Modell CAMS ${res.txt} (Modellwerte, keine Messung)`;
   el.setAttribute('role', 'button'); el.tabIndex = 0;
   el.onclick = openAirDialog; el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAirDialog(); } };
   el.hidden = false;
+}
+// WMO-Wettercode (Open-Meteo) → Symbol und Zustand wie bei Bright Sky
+function wmoIcon(code, day = true) {
+  if (code == null) return null;
+  if (code >= 95) return 'thunderstorm';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if (code === 56 || code === 57 || code === 66 || code === 67) return 'sleet';
+  if (code >= 51 && code <= 82) return 'rain';
+  if (code === 45 || code === 48) return 'fog';
+  if (code === 3) return 'cloudy';
+  if (code === 2) return day ? 'partly-cloudy-day' : 'partly-cloudy-night';
+  return day ? 'clear-day' : 'clear-night';
+}
+const wmoCond = (code) => { const i = wmoIcon(code); return ['thunderstorm', 'snow', 'sleet', 'rain', 'fog'].includes(i) ? i : 'dry'; };
+// Aktuelle Werte aus dem Modell (Open-Meteo, weltweit) – wenn keine Bright-Sky-/DWD-Station erreichbar ist
+async function omCurrent(lat, lon) {
+  const vars = ['temperature_2m', 'relative_humidity_2m', 'dew_point_2m', 'weather_code', 'cloud_cover', 'pressure_msl', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'precipitation', 'visibility', 'is_day'];
+  const q = new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), current: vars.join(','), timezone: 'auto', timeformat: 'unixtime' });
+  const d = await getJSON(`${OM}?${q}`), c = d.current || {};
+  if (c.temperature_2m == null) throw new Error('keine Modellwerte');
+  return {
+    weather: {
+      timestamp: c.time * 1000, temperature: c.temperature_2m, relative_humidity: c.relative_humidity_2m, dew_point: c.dew_point_2m,
+      icon: wmoIcon(c.weather_code, c.is_day !== 0), condition: wmoCond(c.weather_code), cloud_cover: c.cloud_cover, pressure_msl: c.pressure_msl,
+      wind_speed_10: c.wind_speed_10m, wind_direction_10: c.wind_direction_10m, wind_gust_speed_10: c.wind_gusts_10m,
+      precipitation_60: c.precipitation, visibility: c.visibility
+    },
+    model: true, elevation: d.elevation
+  };
+}
+// Alte Werte des vorigen Orts nicht stehen lassen, wenn für den neuen keine abrufbar sind
+function clearCurrent() {
+  sceneWx = null; renderScene(); nowFeels = null; renderNowSub();
+  $('#nowIcon').innerHTML = window.ICONS.weather('unknown');
+  $('#nowTemp').textContent = '– °C'; $('#nowDesc').textContent = '';
+  renderTiles({});
 }
 async function loadCurrent(lat, lon) {
   let d, fallback = false;
@@ -703,8 +750,15 @@ async function loadCurrent(lat, lon) {
     try { d = await getJSON(`${BS}/current_weather?wmo_station_id=${encodeURIComponent(S.station.wmo)}&tz=Europe/Berlin`); }
     catch { fallback = true; }
   }
-  if (!d) d = await getJSON(`${BS}/current_weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`);
-  const c = d.weather, src = (d.sources || []).find(s => s.id === c.source_id) || d.sources?.[0];
+  if (!d) {
+    try { d = await getJSON(`${BS}/current_weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`); }
+    catch (e) {   // keine Station im Umkreis (z. B. außerhalb Europas): Modellwerte
+      try { d = await omCurrent(lat, lon); }
+      catch (e2) { if (S.loc?.lat === lat && S.loc?.lon === lon) clearCurrent(); throw new Error(`${e.message}; Modell: ${e2.message}`); }
+    }
+  }
+  if (S.loc?.lat !== lat || S.loc?.lon !== lon) return;   // inzwischen anderer Ort gewählt
+  const c = d.weather, src = d.model ? null : (d.sources || []).find(s => s.id === c.source_id) || d.sources?.[0];
   sceneWx = c; renderScene();
   $('#nowIcon').innerHTML = window.ICONS.weather(c.icon);
   $('#nowTemp').textContent = `${fmt(c.temperature)} °C`;
@@ -718,8 +772,9 @@ async function loadCurrent(lat, lon) {
   renderTiles({ wind, wdir, gust, precip, hum: c.relative_humidity, dew: c.dew_point, press: c.pressure_msl, cloud: c.cloud_cover, vis: c.visibility });
   renderInsight();
   const dist = src && S.loc ? distKm(S.loc.lat, S.loc.lon, src.lat, src.lon) : null;
-  $('#nowStation').textContent = `Station ${src?.station_name ?? '–'}${dist != null ? ` · ${fmt(dist, 0)} km` : ''} · ${hhmm(new Date(c.timestamp))} Uhr`;
-  $('#btnStation').title = `DWD-Station ${src?.station_name ?? ''} (${S.station ? 'gewählt' : 'nächste'}) – antippen zum Wechseln`;
+  $('#nowStation').textContent = d.model ? `Modellwerte (Open-Meteo) · keine Messstation in der Nähe · ${hhmm(new Date(c.timestamp))} Uhr`
+    : `Station ${src?.station_name ?? '–'}${dist != null ? ` · ${fmt(dist, 0)} km` : ''} · ${hhmm(new Date(c.timestamp))} Uhr`;
+  $('#btnStation').title = d.model ? 'Keine Messstation in der Nähe – Werte aus dem Wettermodell' : `DWD-Station ${src?.station_name ?? ''} (${S.station ? 'gewählt' : 'nächste'}) – antippen zum Wechseln`;
   $('#btnStation').classList.toggle('chosen', !!S.station);
   if (fallback) toast(`Station ${S.station.name} liefert gerade keine Werte – zeige nächstgelegene.`);
 }
@@ -1065,11 +1120,31 @@ function dayIcon(list) {
   if (cl == null) { const c = { 'clear-day': cnt('clear-day'), 'partly-cloudy-day': cnt('partly-cloudy-day'), cloudy: cnt('cloudy') }; return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; }
   return cl < 25 ? 'clear-day' : cl < 70 ? 'partly-cloudy-day' : 'cloudy';
 }
-async function loadDays(lat, lon) {
-  const { rows, at } = await getMosmix(lat, lon);
+// Rückfall für die Tagesübersicht: ECMWF IFS über Open-Meteo, weltweit, stündlich
+async function daysOpenMeteo(lat, lon) {
+  const vars = ['temperature_2m', 'precipitation', 'weather_code', 'cloud_cover', 'sunshine_duration', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'is_day'];
+  const r = await omHourly(lat, lon, 'ecmwf_ifs025', vars, 11), c = Object.fromEntries(vars.map(v => [v, r.col(v)]));
+  const rows = r.time.map((t, i) => ({
+    t: t * 1000, temp: c.temperature_2m[i], mm: c.precipitation[i] ?? 0, pEnd: t * 1000, prob: null,
+    sun: c.sunshine_duration[i] == null ? null : c.sunshine_duration[i] / 60, wind: c.wind_speed_10m[i], wdir: c.wind_direction_10m[i], gust: c.wind_gusts_10m[i],
+    icon: wmoIcon(c.weather_code[i], c.is_day[i] !== 0), cloud: c.cloud_cover[i] ?? null
+  })).filter(x => x.temp != null);
+  return { rows, at: r.at, src: 'ECMWF IFS (Open-Meteo, weltweit)' };
+}
+function groupDays(rows) {
   const today = dayStart(Date.now()), groups = new Map();
   for (const r of rows) { const d = dayStart(r.t - 1); if (d >= today) (groups.get(d) || groups.set(d, []).get(d)).push(r); }
-  const days = [...groups.entries()].filter(([, l]) => l.length >= 12).slice(0, 10).map(([d, l]) => ({
+  return [...groups.entries()].filter(([, l]) => l.length >= 12);
+}
+async function loadDays(lat, lon) {
+  let src;
+  try { src = { ...(await getMosmix(lat, lon)), src: 'DWD MOSMIX' }; if (groupDays(src.rows).length < 3) throw new Error('zu wenige Tage'); }
+  catch (e) {
+    try { src = await daysOpenMeteo(lat, lon); }
+    catch (e2) { throw new Error(`MOSMIX: ${e.message}; ECMWF: ${e2.message}`); }
+  }
+  const { rows, at } = src, today = dayStart(Date.now());
+  const days = groupDays(rows).slice(0, 10).map(([d, l]) => ({
     d, tmin: Math.min(...l.map(r => r.temp)), tmax: Math.max(...l.map(r => r.temp)),
     mm: l.reduce((a, r) => a + (r.mm || 0), 0), prob: l.some(r => r.prob != null) ? Math.max(...l.map(r => r.prob ?? 0)) : null,
     sun: l.some(r => r.sun != null) ? l.reduce((a, r) => a + (r.sun || 0), 0) : null,
@@ -1091,7 +1166,7 @@ async function loadDays(lat, lon) {
       + `<div class="dhours" hidden></div>`;
   }).join('');
   if (openDay != null) toggleDay(box.querySelector(`.day[data-d="${openDay}"]`), true);
-  $('#daysInfo').textContent = `DWD MOSMIX · Datenstand ${whenTxt(at)} · Tag antippen für Stundenwerte · Prozent = höchste stündliche Regenwahrscheinlichkeit`;
+  $('#daysInfo').textContent = `${src.src} · Datenstand ${whenTxt(at)} · Tag antippen für Stundenwerte${days.some(x => x.prob != null) ? ' · Prozent = höchste stündliche Regenwahrscheinlichkeit' : ''}`;
 }
 // Stundenwerte eines Tages (00–23 Uhr) unter der Tageszeile auf- und zuklappen; immer nur ein Tag offen
 let daysRows = [], openDay = null;
@@ -2039,7 +2114,8 @@ async function refresh() {
     jobs.push(loadAir(lat, lon).catch(e => { $('#airRow').hidden = true; console.warn('Luftqualität:', e.message); }));
     jobs.push(loadInsight(lat, lon).catch(e => { console.warn('Hinweis:', e.message); }));
   }
-  else if (S.scene) jobs.push(getJSON(`${BS}/current_weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`).then(d => { sceneWx = d.weather; renderScene(); }).catch(() => {}));
+  else if (S.scene) jobs.push(getJSON(`${BS}/current_weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`).catch(() => omCurrent(lat, lon))
+    .then(d => { sceneWx = d.weather; renderScene(); }).catch(() => { sceneWx = null; renderScene(); }));
   const radarJob = isOn('nowcast') ? loadRadar(lat, lon).then(renderNowcast).catch(() => renderNowcast(null)) : Promise.resolve();
   jobs.push(radarJob);
   if (isOn('daytext')) jobs.push(loadDayText(lat, lon).catch(e => { $('#dayText').textContent = `Textprognose nicht abrufbar (${e.message}).`; renderWinter([]); }));
