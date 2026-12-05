@@ -30,7 +30,7 @@ jobs:
 
       - name: Karte erzeugen
         run: |
-          pip install --quiet eccodes numpy pillow
+          pip install --quiet eccodes numpy pillow scipy
           python tools/schneekarte.py out
 
       - name: Auf Branch „schneekarte“ ablegen

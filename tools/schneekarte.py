@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
 """Schneekarte: Schneehöhe aus DWD ICON-D2 (2,2 km, Mitteleuropa) und ICON-EU (6,5 km, Europa) als Kartenbilder.
 
-Lädt den neuesten verfügbaren Lauf (Analyse, +0 h) von opendata.dwd.de, teilt die Schneehöhe in Stufen ein und
+Lädt den neuesten verfügbaren Lauf (Analyse, +0 h) von opendata.dwd.de, rechnet ihn vom ICON-Dreiecksgitter auf ein
+regelmäßiges Längen-/Breitengitter um (nächste Gitterzelle), teilt die Schneehöhe in Stufen ein und
 schreibt je Modell ein PNG mit Farbpalette in Web-Mercator (passt direkt als Leaflet-imageOverlay) sowie schnee.json
 mit Lauf, Bildgrenzen und Stufen. Im ICON-D2-Gebiet ist das ICON-EU-Bild durchsichtig, damit sich nichts widerspricht.
 
-Aufruf: python3 tools/schneekarte.py <Ausgabeordner>      braucht: eccodes numpy pillow
+Seit Anfang Dezember 2026 stellt der DWD ICON-D2/-EU nur noch im neuen Verzeichnisaufbau (weather/nwp/v1/…) und nur auf
+dem Modellgitter (unstructured grid) bereit; die Zellmitten stehen in CLAT/CLON.
+
+Aufruf: python3 tools/schneekarte.py <Ausgabeordner>      braucht: eccodes numpy pillow scipy
 Läuft regelmäßig in .github/workflows/schneekarte.yml und landet auf dem Branch „schneekarte“.
 """
-import bz2, datetime as dt, json, math, os, sys, urllib.request
+import datetime as dt, json, math, os, sys, urllib.request
 
 import eccodes
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
-DWD = 'https://opendata.dwd.de/weather/nwp'
+DWD = 'https://opendata.dwd.de/weather/nwp/v1/m'
+# Zielgitter wie bei den früheren regular-lat-lon-Dateien des DWD: erster Gitterpunkt (Süd, West), Schrittweite, Ni, Nj;
+# dazu die Modellauflösung in km (weiter weg von jeder Modellzelle = außerhalb des Modellgebiets)
 MODELS = {
-    'd2': ('icon-d2', 'icon-d2_germany_regular-lat-lon_single-level_{run}_000_2d_h_snow.grib2.bz2'),
-    'eu': ('icon-eu', 'icon-eu_europe_regular-lat-lon_single-level_{run}_000_H_SNOW.grib2.bz2'),
+    'd2': {'name': 'icon-d2', 'lat0': 43.18, 'lon0': -3.94, 'd': 0.02, 'ni': 1215, 'nj': 746, 'km': 2.2},
+    'eu': {'name': 'icon-eu', 'lat0': 29.5, 'lon0': -23.5, 'd': 0.0625, 'ni': 1377, 'nj': 657, 'km': 6.5},
 }
 # Stufen in cm: unter 1 cm durchsichtig
 STEPS = [1, 5, 10, 20, 50, 100, 200]
@@ -25,38 +32,50 @@ COLORS = ['#c6ecff', '#7fcdf5', '#2f9be0', '#1f5fbf', '#5b2fb0', '#a12aa8', '#5a
 MISSING = 9000   # ICON-D2: 9999 außerhalb des Modellgebiets
 
 
+def url(model, var, t):
+    return f"{DWD}/{MODELS[model]['name']}/p/{var}/r/{t:%Y-%m-%dT%H}%3A00/s/PT000H00M.grib2"
+
+
 def latest(model):
-    """Neuester Lauf, dessen Datei schon da ist (Läufe alle 3 h, Bereitstellung ca. 1–4 h später)"""
-    name, pattern = MODELS[model]
+    """Neuester Lauf, dessen Dateien schon da sind (Läufe alle 3 h, Bereitstellung ca. 1–4 h später)"""
     t = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
     t -= dt.timedelta(hours=t.hour % 3)
     for _ in range(12):
-        run = t.strftime('%Y%m%d%H')
-        url = f'{DWD}/{name}/grib/{t:%H}/h_snow/' + pattern.format(run=run)
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, method='HEAD'), timeout=30):
-                return t, url
+            for var in ('H_SNOW', 'CLAT', 'CLON'):
+                with urllib.request.urlopen(urllib.request.Request(url(model, var, t), method='HEAD'), timeout=30):
+                    pass
+            return t
         except Exception:
             t -= dt.timedelta(hours=3)
     raise SystemExit(f'{model}: kein Lauf gefunden')
 
 
-def read(url):
-    with urllib.request.urlopen(url, timeout=120) as r:
-        data = bz2.decompress(r.read())
-    g = eccodes.codes_new_from_message(data)
+def values(u):
+    with urllib.request.urlopen(u, timeout=120) as r:
+        g = eccodes.codes_new_from_message(r.read())
     try:
-        k = lambda n: eccodes.codes_get(g, n)
-        ni, nj, d = k('Ni'), k('Nj'), k('iDirectionIncrementInDegrees')
-        lat0, lon0 = k('latitudeOfFirstGridPointInDegrees'), k('longitudeOfFirstGridPointInDegrees')
-        if lon0 > 180:
-            lon0 -= 360
-        if k('jScansPositively') != 1:
-            raise SystemExit('unerwartete Gitterrichtung')
-        v = eccodes.codes_get_values(g).reshape(nj, ni)
+        return eccodes.codes_get_values(g)
     finally:
         eccodes.codes_release(g)
-    return {'v': v, 'lat0': lat0, 'lon0': lon0, 'd': d, 'ni': ni, 'nj': nj}
+
+
+def unit(lat, lon):
+    la, lo = np.radians(lat), np.radians(lon)
+    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
+
+
+def read(model, t):
+    """Schneehöhe vom Dreiecksgitter auf das regelmäßige Zielgitter (nächste Zelle); außerhalb des Modells MISSING"""
+    g = MODELS[model]
+    v, clat, clon = (values(url(model, var, t)) for var in ('H_SNOW', 'CLAT', 'CLON'))
+    lat = g['lat0'] + np.arange(g['nj']) * g['d']
+    lon = g['lon0'] + np.arange(g['ni']) * g['d']
+    LON, LAT = np.meshgrid(lon, lat)
+    dist, idx = cKDTree(unit(clat, clon)).query(unit(LAT.ravel(), LON.ravel()))
+    out = v[idx]
+    out[dist * 6371 > 1.5 * g['km']] = 9999   # Sehnenlänge auf der Einheitskugel → km
+    return {'v': out.reshape(g['nj'], g['ni']), 'lat0': g['lat0'], 'lon0': g['lon0'], 'd': g['d'], 'ni': g['ni'], 'nj': g['nj']}
 
 
 def merc(lat):
@@ -97,9 +116,9 @@ def main(out):
     os.makedirs(out, exist_ok=True)
     runs, fields = {}, {}
     for m in MODELS:
-        runs[m], url = latest(m)
-        print(m, runs[m].isoformat(), url, file=sys.stderr)
-        fields[m] = read(url)
+        runs[m] = latest(m)
+        print(m, runs[m].isoformat(), url(m, 'H_SNOW', runs[m]), file=sys.stderr)
+        fields[m] = read(m, runs[m])
     meta = {'made': dt.datetime.now(dt.timezone.utc).isoformat(timespec='minutes'), 'steps': STEPS, 'colors': COLORS, 'layers': []}
     d2 = fields['d2']
     for m in ('eu', 'd2'):
