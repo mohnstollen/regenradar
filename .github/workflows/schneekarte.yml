@@ -1,4 +1,5 @@
-# Schneekarte für die Wetter-App: Schneehöhe aus DWD ICON-D2/ICON-EU als Kartenbilder, alle 3 Stunden neu.
+# Schneekarte für die Wetter-App: Schneehöhe aus DWD ICON-D2/ICON-EU als Kartenbilder, jetzt und alle 6 h bis etwa +5 Tage,
+# dazu Datenbilder (Schneehöhe in cm) für die Schnee-Suche nach Region. Alle 3 Stunden neu.
 # Ergebnis liegt auf dem Branch „schneekarte“ (nur der jeweils letzte Stand, ohne Verlauf):
 #   https://raw.githubusercontent.com/mohnstollen/regenradar/schneekarte/schnee.json
 name: Schneekarte

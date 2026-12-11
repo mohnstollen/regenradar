@@ -7,11 +7,12 @@
  * Verlauf:     6 h … 15 Tage per Schieberegler, Modell automatisch oder fest; Modelle DWD (ICON-D2, ICON-EU, ICON, MOSMIX) und ECMWF (IFS, AIFS)
  *              Temperatur, gefühlte Temperatur, Taupunkt, Niederschlag, Regenwahrscheinlichkeit, Wind, Sonne
  * Tage:        10-Tage-Übersicht aus DWD MOSMIX
- * Karte:       DWD-Radar als Animation (−1 h bis +2 h), EUMETSAT-Satellit, Windy, DWD-Warnungen, Schneehöhe (ICON)
+ * Karte:       DWD-Radar als Animation (−1 h bis +2 h), EUMETSAT-Satellit, Windy, DWD-Warnungen,
+ *              Schneehöhe (ICON) jetzt und bis +5 Tage mit Schnee-Suche nach Region (Orte aus OpenStreetMap)
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.27.0';
+const APP_VERSION = '3.28.0';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
@@ -1785,30 +1786,184 @@ async function showWarnAt(ll) {
   } catch (e) { pop.setContent(`Warnungen nicht abrufbar (${esc(e.message)}).`); }
 }
 // ---------- Schneekarte ----------
-// Schneehöhe aus DWD ICON-D2 (Mitteleuropa, 2,2 km) und ICON-EU (Europa) als Bilder in Web-Mercator, alle 3 h neu von der
-// GitHub Action „Schneekarte“ (tools/schneekarte.py) auf den Branch „schneekarte“ gelegt. Fehlt er, eine mitgelieferte Kopie.
+// Schneehöhe aus DWD ICON-D2 (Mitteleuropa, 2,2 km, bis +48 h) und ICON-EU (Europa, 6,5 km, bis +5 Tage) als Bilder in
+// Web-Mercator – jetzt und alle 6 Stunden –, alle 3 h neu von der GitHub Action „Schneekarte“ (tools/schneekarte.py) auf den
+// Branch „schneekarte“ gelegt. Zu jedem Bild gibt es ein Graustufenbild mit der Schneehöhe in cm auf dem Längen-/Breitengitter;
+// daraus liest die App die Werte für viele Orte auf einmal (Schnee-Suche nach Region). Fehlt der Branch, eine mitgelieferte Kopie.
 const SNOW_SRC = ['https://raw.githubusercontent.com/mohnstollen/regenradar/schneekarte/', './schneekarte/'];
-let snowGroup = null, snowMeta = null, snowLoaded = 0;
+const SNOW_ATTR = 'Schneehöhe: <a href="https://www.dwd.de/" target="_blank" rel="noopener">DWD</a> ICON (Modell)';
+let snowMeta = null, snowBase = '', snowLoaded = 0, snowIdx = 0, snowShown = null, snowPlayT = null;
+const snowLayers = new Map();   // Zeitpunkt (Index) → Ebenengruppe der Bilder
+const snowData = new Map();     // Datei → Promise mit den Graustufen (Uint8Array, Zeile 0 = Norden)
+const snowFrames = () => snowMeta?.frames || [];
+const snowT = (k) => new Date(snowFrames()[k]?.t).getTime();
 async function loadSnowLayers() {
-  if (snowGroup && Date.now() - snowLoaded < 30 * MIN) return;
-  let meta = null, base = null, err = null;
+  if (snowMeta && Date.now() - snowLoaded < 30 * MIN) return;
+  let pick = null, err = null;
   for (const b of SNOW_SRC) {
-    try { meta = await getJSON(`${b}schnee.json?_t=${Math.floor(Date.now() / (15 * MIN))}`); base = b; break; } catch (e) { err = e; }
+    try {
+      const m = await getJSON(`${b}schnee.json?_t=${Math.floor(Date.now() / (15 * MIN))}`);
+      if (!pick || m.frames?.length) pick = { m, b };
+      if (m.frames?.length) break;   // Format ab 3.28 (mit Vorhersage) bevorzugen
+    } catch (e) { err = e; }
   }
-  if (!meta) throw err || new Error('Schneekarte nicht verfügbar');
-  if (snowGroup && snowMeta?.made === meta.made) { snowLoaded = Date.now(); return; }
-  const g = L.layerGroup(meta.layers.map(l => L.imageOverlay(`${base}${l.image}?v=${encodeURIComponent(l.run)}`, l.bounds,
-    { opacity: 0.8, zIndex: 12, className: 'snowimg', attribution: 'Schneehöhe: <a href="https://www.dwd.de/" target="_blank" rel="noopener">DWD</a> ICON (Modell)' })));
-  if (snowGroup && map.hasLayer(snowGroup)) { map.removeLayer(snowGroup); g.addTo(map); }
-  snowGroup = g; snowMeta = meta; snowLoaded = Date.now();
-  renderSnowLegend(); updateMapTime();
+  if (!pick) throw err || new Error('Schneekarte nicht verfügbar');
+  snowLoaded = Date.now();
+  if (snowMeta && snowMeta.made === pick.m.made && snowBase === pick.b) return;
+  const keep = snowMeta && snowIdx > 0 ? snowT(snowIdx) : null;
+  clearSnowLayers(); snowLayers.clear(); snowData.clear(); snowShown = null;
+  const m = pick.m;
+  if (!m.frames?.length) m.frames = [{ t: m.layers?.[m.layers.length - 1]?.run, layers: m.layers || [] }];   // altes Format: nur „jetzt“
+  snowMeta = m; snowBase = pick.b;
+  $('#snowSlider').max = String(m.frames.length - 1);
+  $('#snowBar').hidden = S.mapMode !== 'snow' || m.frames.length < 2;
+  renderSnowLegend();
+  // gewählten Zeitpunkt behalten, wenn es ihn im neuen Lauf noch gibt
+  const k = keep ? m.frames.findIndex(f => new Date(f.t).getTime() === keep) : 0;
+  showSnowFrame(Math.max(0, k), false);
+  if (snowCur) { snowCur.places.forEach(placeIx); snowListSoon(); }
 }
 function renderSnowLegend() {
   const m = snowMeta; if (!m) return;
   $('#snowLegend').innerHTML = m.steps.map((v, i) => `<i style="background:${m.colors[i]}"></i>${i === m.steps.length - 1 ? `über ${v}` : v}`).join('') + ' cm';
 }
+function clearSnowLayers() { if (map) for (const g of snowLayers.values()) if (map.hasLayer(g)) map.removeLayer(g); snowShown = null; }
+const snowImgUrl = (l) => `${snowBase}${l.image}?v=${encodeURIComponent(l.run)}`;
+function snowFrameGroup(k) {
+  let g = snowLayers.get(k);
+  if (!g) {
+    g = L.layerGroup(snowFrames()[k].layers.map(l => L.imageOverlay(snowImgUrl(l), l.bounds, { opacity: 0.8, zIndex: 12, className: 'snowimg', attribution: SNOW_ATTR })));
+    snowLayers.set(k, g);
+  }
+  return g;
+}
+// Zeitpunkt k zeigen: neues Bild darüberlegen, das alte erst entfernen, wenn das neue geladen ist (kein Flackern)
+function showSnowFrame(k, list = true) {
+  const fr = snowFrames(); if (!fr.length) return;
+  snowIdx = Math.max(0, Math.min(fr.length - 1, k));
+  $('#snowSlider').value = String(snowIdx);
+  const lt = $('#snowTime'); lt.textContent = snowLabel(snowIdx, true); lt.classList.toggle('fc', snowIdx > 0);
+  if (map && S.mapMode === 'snow') {
+    const g = snowFrameGroup(snowIdx);
+    if (g !== snowShown) {
+      snowShown = g; g.addTo(map);
+      const drop = () => { if (snowShown === g) for (const x of snowLayers.values()) if (x !== g && map.hasLayer(x)) map.removeLayer(x); };
+      const imgs = g.getLayers().map(o => o.getElement()).filter(i => i && !i.complete);
+      let left = imgs.length;
+      if (!left) drop();
+      else { imgs.forEach(i => ['load', 'error'].forEach(ev => i.addEventListener(ev, () => { if (--left <= 0) drop(); }, { once: true }))); setTimeout(drop, 2500); }
+      fr[snowIdx + 1]?.layers.forEach(l => { new Image().src = snowImgUrl(l); });   // nächsten Zeitpunkt vorladen
+    }
+  }
+  updateMapTime();
+  if (list) snowListSoon();
+}
+function stopSnowPlay() { if (snowPlayT) { clearInterval(snowPlayT); snowPlayT = null; } $('#btnSnowPlay').innerHTML = I('play'); }
+function toggleSnowPlay() {
+  if (snowPlayT) { stopSnowPlay(); snowListSoon(); return; }
+  if (snowIdx >= snowFrames().length - 1) showSnowFrame(0, false);
+  $('#btnSnowPlay').innerHTML = I('pause');
+  snowPlayT = setInterval(() => {
+    if (snowIdx >= snowFrames().length - 1) { stopSnowPlay(); snowListSoon(); return; }
+    showSnowFrame(snowIdx + 1, false);
+  }, 1100);
+}
+function snowDay(t) {
+  const d = new Date(t), today = dayStart(Date.now()), day = dayStart(t);
+  return day === today ? 'heute' : day === addDays(today, 1) ? 'morgen' : day === addDays(today, -1) ? 'gestern' : `${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.`;
+}
+function snowLabel(k, bar) {
+  const t = snowT(k); if (!t) return '–';
+  const h = new Date(t).getHours();
+  return k === 0 ? (bar ? `jetzt · Stand ${h} Uhr` : 'jetzt') : `${snowDay(t)} ${h} Uhr`;
+}
+// Spaltenkopf kurz: „morgen / 7 Uhr“, „So / 7 Uhr“ (alle Zeitpunkte liegen innerhalb einer Woche)
+function snowHead(k) {
+  if (k === 0) return 'jetzt';
+  const t = snowT(k), d = snowDay(t);
+  return `${/^\D+ \d/.test(d) ? WD[new Date(t).getDay()] : d}<br>${new Date(t).getHours()} Uhr`;
+}
+// Spalten der Ortsliste: jetzt und die nächsten drei Morgen (6 UTC = 7 Uhr MEZ)
+function snowCols() {
+  const fr = snowFrames(), out = [0];
+  for (let k = 1; k < fr.length && out.length < 4; k++) if (new Date(fr[k].t).getUTCHours() === 6) out.push(k);
+  return out;
+}
+// Graustufenbild laden und in ein Byte je Gitterpunkt umwandeln
+function snowGray(file) {
+  if (!snowData.has(file)) {
+    const p = new Promise((res, rej) => {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+          const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+          const d = x.getImageData(0, 0, c.width, c.height).data, a = new Uint8Array(c.width * c.height);
+          for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
+          res(a);
+        } catch (e) { rej(new Error('Schneedaten nicht lesbar')); }
+      };
+      img.onerror = () => rej(new Error('Schneedaten nicht abrufbar'));
+      img.src = `${snowBase}${file}?v=${encodeURIComponent(snowMeta.made)}`;
+    });
+    p.catch(() => snowData.delete(file));
+    snowData.set(file, p);
+  }
+  return snowData.get(file);
+}
+// Kodierung siehe tools/schneekarte.py (enc_cm): 0 = kein Wert, bis 200 → Wert − 1 cm, darüber 20-cm-Stufen, 255 = Gletscher
+const decCm = (c) => c === 0 ? null : c <= 200 ? c - 1 : c === 255 ? Infinity : 200 + (c - 201) * 20;
+function gridIdx(g, lat, lon) {
+  const j = Math.round((lat - g.lat0) / g.d), i = Math.round((lon - g.lon0) / g.d);
+  return j < 0 || i < 0 || j >= g.nj || i >= g.ni ? -1 : (g.nj - 1 - j) * g.ni + i;
+}
+function placeIx(p) {
+  const G = snowMeta?.grids || {};
+  p.ix = { d2: G.d2 ? gridIdx(G.d2, p.lat, p.lon) : -1, eu: G.eu ? gridIdx(G.eu, p.lat, p.lon) : -1 };
+  return p;
+}
+// Schneehöhe zum Zeitpunkt k für alle Orte: ICON-D2, wo es gilt, sonst ICON-EU
+async function snowValues(k, places) {
+  const ls = (snowFrames()[k]?.layers || []).filter(l => l.data && l.grid);
+  if (!ls.length) return null;
+  const arrs = await Promise.all(ls.map(l => snowGray(l.data)));
+  return places.map(p => {
+    for (let i = ls.length - 1; i >= 0; i--) {
+      const ix = p.ix?.[ls[i].grid] ?? -1, c = ix >= 0 ? arrs[i][ix] : 0;
+      if (c) return { cm: decCm(c), model: ls[i].model };
+    }
+    return null;
+  });
+}
+async function snowHeights(places) {
+  const G = snowMeta?.grids; if (!G) return;
+  const keys = ['d2', 'eu'].filter(k => G[k]?.height), arrs = await Promise.all(keys.map(k => snowGray(G[k].height)));
+  for (const p of places) {
+    p.mh = null;
+    for (let i = 0; i < keys.length; i++) { const ix = p.ix[keys[i]], c = ix >= 0 ? arrs[i][ix] : 0; if (c) { p.mh = (c - 1) * 20; break; } }
+  }
+}
+const cmTxt = (v) => v == null ? '–' : v === Infinity ? 'Gletscher' : v < 1 ? 'kein Schnee' : `${fmt(v, 0)} cm`;
+function snowColor(v) {
+  const m = snowMeta; if (v == null || v < m.steps[0]) return null;
+  let i = 0; while (i + 1 < m.steps.length && v >= m.steps[i + 1]) i++;
+  return { bg: m.colors[i], fg: i >= 3 ? '#fff' : '#10324d' };
+}
 async function showSnowAt(ll) {
-  const pop = L.popup({ maxWidth: 260 }).setLatLng(ll).setContent('Lade Schneehöhe …').openOn(map);
+  const pop = L.popup({ maxWidth: 300 }).setLatLng(ll).setContent('Lade Schneehöhe …').openOn(map);
+  if (snowMeta?.grids) {
+    try {
+      const p = placeIx({ lat: ll.lat, lon: ll.lng }), cols = snowCols();
+      if (!cols.includes(snowIdx)) cols.push(snowIdx);
+      const [vals] = await Promise.all([Promise.all(cols.map(k => snowValues(k, [p]))), snowHeights([p])]);
+      const v = vals[cols.indexOf(snowIdx)]?.[0];
+      if (!v) { pop.setContent('Für diesen Ort liefert das Modell keine Schneehöhe.'); return; }
+      pop.setContent(`<b>${snowIdx ? snowLabel(snowIdx) : 'Jetzt'}: ${v.cm === Infinity ? 'Gletscher / Eisschild' : v.cm < 1 ? 'kein Schnee' : `${fmt(v.cm, 0)} cm Schneehöhe`}</b>`
+        + `<div class="snowpop">${cols.slice().sort((a, b) => a - b).map(k => `<span${k === snowIdx ? ' class="sel"' : ''}><small>${snowHead(k).replace('<br>', ' ')}</small>${(w => w === Infinity ? 'Gl.' : fmt(w, 0))(vals[cols.indexOf(k)]?.[0]?.cm)}</span>`).join('')}</div>`
+        + `<div class="small">DWD ${v.model}, Modellwert in cm${p.mh != null ? ` · Modellhöhe ${fmt(p.mh, 0)} m` : ''}</div>`);
+      return;
+    } catch { /* weiter mit Open-Meteo */ }
+  }
   for (const [model, name] of [['dwd_icon_d2_native', 'ICON-D2'], ['dwd_icon_eu_native', 'ICON-EU']]) {
     try {
       const r = await omHourly(ll.lat, ll.lng, model, ['snow_depth'], 1), col = r.col('snow_depth'), now = Date.now() / 1000;
@@ -1822,6 +1977,233 @@ async function showSnowAt(ll) {
   }
   pop.setContent('Für diesen Ort liefert das Modell keine Schneehöhe.');
 }
+
+// ---- Schnee-Suche: Orte einer Region oder Gegend mit Schneehöhe jetzt und in den nächsten Tagen ----
+// Bekannte Mittelgebirge und Wintersportgegenden als grobe Umrisse [Breite, Länge]; alles andere (Bundesländer,
+// Regierungsbezirke, Landkreise, Orte) sucht Nominatim. Die Orte selbst (Städte, Dörfer, Weiler) kommen aus OpenStreetMap.
+const SNOW_REGIONS = [
+  { name: 'Harz', alias: ['Oberharz', 'Unterharz', 'Brocken', 'Hochharz'], poly: [[51.90, 10.17], [51.93, 10.45], [51.87, 10.80], [51.80, 11.00], [51.73, 11.25], [51.66, 11.48], [51.57, 11.35], [51.57, 10.95], [51.59, 10.60], [51.65, 10.40], [51.73, 10.22]] },
+  { name: 'Thüringer Wald', alias: ['Rennsteig', 'Thüringer Schiefergebirge', 'Schiefergebirge', 'Thüringer Wald und Schiefergebirge'], poly: [[50.98, 10.22], [50.90, 10.52], [50.83, 10.68], [50.72, 10.90], [50.66, 11.05], [50.67, 11.30], [50.56, 11.48], [50.46, 11.50], [50.38, 11.40], [50.35, 11.20], [50.41, 10.95], [50.49, 10.72], [50.59, 10.57], [50.71, 10.41], [50.84, 10.24], [50.94, 10.13]] },
+  { name: 'Frankenwald', alias: [], poly: [[50.50, 11.35], [50.50, 11.62], [50.40, 11.78], [50.28, 11.80], [50.20, 11.55], [50.22, 11.32], [50.35, 11.28]] },
+  { name: 'Rhön', alias: ['Wasserkuppe', 'Hohe Rhön'], poly: [[50.75, 9.95], [50.70, 10.25], [50.50, 10.30], [50.28, 10.10], [50.25, 9.85], [50.45, 9.75], [50.62, 9.80]] },
+  { name: 'Erzgebirge', alias: ['Fichtelberg', 'Oberwiesenthal', 'Krušné hory', 'Krusne hory'], poly: [[50.40, 12.40], [50.62, 12.55], [50.75, 13.00], [50.90, 13.35], [50.90, 13.75], [50.80, 14.00], [50.72, 13.95], [50.62, 13.65], [50.52, 13.40], [50.42, 13.10], [50.33, 12.75], [50.30, 12.50]] },
+  { name: 'Vogtland', alias: [], poly: [[50.62, 12.00], [50.62, 12.45], [50.45, 12.55], [50.30, 12.45], [50.25, 12.15], [50.40, 11.95]] },
+  { name: 'Zittauer Gebirge', alias: ['Lausitzer Bergland', 'Oberlausitz'], poly: [[51.10, 14.10], [51.05, 14.80], [50.80, 14.85], [50.78, 14.50], [50.88, 14.20]] },
+  { name: 'Riesengebirge', alias: ['Krkonoše', 'Krkonose', 'Karkonosze'], poly: [[50.88, 15.35], [50.85, 15.95], [50.62, 15.90], [50.62, 15.40]] },
+  { name: 'Fichtelgebirge', alias: ['Ochsenkopf', 'Schneeberg'], poly: [[50.16, 11.75], [50.15, 12.05], [50.02, 12.15], [49.92, 12.00], [49.92, 11.72], [50.05, 11.65]] },
+  { name: 'Fränkische Schweiz', alias: ['Frankenjura'], poly: [[49.95, 11.05], [49.90, 11.45], [49.60, 11.50], [49.60, 11.15], [49.75, 11.00]] },
+  { name: 'Oberpfälzer Wald', alias: ['Steinwald'], poly: [[50.00, 12.20], [49.95, 12.50], [49.65, 12.55], [49.45, 12.70], [49.30, 12.90], [49.22, 12.70], [49.45, 12.35], [49.75, 12.15]] },
+  { name: 'Bayerischer Wald', alias: ['Arber', 'Großer Arber', 'Nationalpark Bayerischer Wald'], poly: [[49.35, 12.65], [49.30, 12.95], [49.15, 13.25], [48.98, 13.55], [48.80, 13.85], [48.65, 13.80], [48.60, 13.45], [48.80, 13.00], [49.05, 12.75], [49.20, 12.55]] },
+  { name: 'Böhmerwald', alias: ['Šumava', 'Sumava'], poly: [[49.30, 13.00], [49.15, 13.45], [48.95, 13.85], [48.75, 14.15], [48.60, 14.05], [48.75, 13.75], [48.95, 13.45], [49.12, 13.10]] },
+  { name: 'Allgäu', alias: ['Allgäuer Alpen', 'Oberallgäu'], poly: [[48.05, 10.00], [48.00, 10.80], [47.55, 10.90], [47.40, 10.50], [47.27, 10.20], [47.50, 9.85], [47.70, 9.85]] },
+  { name: 'Bayerische Alpen', alias: ['Oberbayern Alpen', 'Werdenfelser Land', 'Chiemgau', 'Berchtesgadener Land', 'Zugspitze'], poly: [[47.80, 10.85], [47.72, 11.50], [47.75, 12.20], [47.82, 12.80], [47.75, 13.10], [47.53, 13.05], [47.60, 12.70], [47.65, 12.20], [47.55, 11.70], [47.40, 11.25], [47.40, 10.95], [47.55, 10.75]] },
+  { name: 'Schwarzwald', alias: ['Feldberg', 'Hochschwarzwald', 'Nordschwarzwald', 'Südschwarzwald'], poly: [[48.95, 8.35], [48.90, 8.75], [48.55, 8.75], [48.20, 8.55], [47.95, 8.55], [47.62, 8.25], [47.58, 7.75], [47.80, 7.65], [48.10, 7.90], [48.45, 8.00], [48.75, 8.20]] },
+  { name: 'Schwäbische Alb', alias: ['Alb'], poly: [[48.05, 8.70], [48.30, 8.85], [48.50, 9.20], [48.65, 9.75], [48.88, 10.10], [48.85, 10.45], [48.62, 10.35], [48.42, 10.00], [48.25, 9.60], [48.08, 9.20], [47.95, 8.85]] },
+  { name: 'Sauerland', alias: ['Rothaargebirge', 'Hochsauerland', 'Winterberg'], poly: [[51.45, 7.60], [51.45, 8.70], [51.30, 8.75], [51.05, 8.55], [50.90, 8.30], [50.95, 7.85], [51.15, 7.55]] },
+  { name: 'Eifel', alias: ['Hohe Eifel', 'Vulkaneifel'], poly: [[50.70, 6.10], [50.60, 7.20], [50.30, 7.30], [50.00, 6.90], [50.05, 6.20], [50.35, 6.05]] },
+  { name: 'Hunsrück', alias: [], poly: [[50.15, 6.95], [50.05, 7.65], [49.85, 7.70], [49.55, 6.95], [49.65, 6.75]] },
+  { name: 'Westerwald', alias: [], poly: [[50.80, 7.60], [50.75, 8.20], [50.45, 8.15], [50.40, 7.70], [50.60, 7.50]] },
+  { name: 'Taunus', alias: ['Feldberg im Taunus'], poly: [[50.40, 7.90], [50.35, 8.65], [50.15, 8.70], [50.10, 7.95]] },
+  { name: 'Vogelsberg', alias: [], poly: [[50.72, 9.10], [50.65, 9.45], [50.40, 9.45], [50.33, 9.15], [50.45, 8.95]] },
+  { name: 'Spessart', alias: [], poly: [[50.25, 9.20], [50.20, 9.70], [49.85, 9.65], [49.85, 9.20]] },
+  { name: 'Odenwald', alias: [], poly: [[49.85, 8.65], [49.80, 9.20], [49.40, 9.30], [49.40, 8.70]] }
+];
+const normTxt = (s) => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const SNOW_DIRS = [['nord', 'Norden'], ['sud', 'Süden'], ['ost', 'Osten'], ['west', 'Westen']];
+// „südlicher Thüringer Wald“, „Osterzgebirge“, „Süd-Harz“ → Richtung + Rest
+function parseSnowDir(n) {
+  for (const [d, name] of SNOW_DIRS) {
+    if (!n.startsWith(d)) continue;
+    const rest = n.slice(d.length).replace(/^(lich(e[rsnm]?)?)?\s*/, '');
+    if (rest) return { dir: d, name, rest };
+  }
+  return null;
+}
+function curatedRegion(n, loose) {
+  let best = null, len = 0;
+  for (const r of SNOW_REGIONS) for (const a of [r.name, ...r.alias]) {
+    const k = normTxt(a);
+    if (k === n) return r;
+    if (loose && k.length >= 4 && n.includes(k) && k.length > len) { best = r; len = k.length; }
+  }
+  return best;
+}
+const polyBbox = (pts) => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+const bboxKm2 = (b) => (b[2] - b[0]) * 111 * (b[3] - b[1]) * 111 * Math.cos(rad((b[0] + b[2]) / 2));
+function withDir(reg, d) {
+  if (!d) return reg;
+  const [s, w, n, e] = reg.bbox, mlat = (s + n) / 2, mlon = (w + e) / 2;
+  return { ...reg, name: `${reg.name} (${d.name})`, half: { dir: d.dir, mlat, mlon } };
+}
+async function nominatimRegion(q) {
+  const d = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=5&accept-language=de&polygon_geojson=1&polygon_threshold=0.003`);
+  const r = d?.[0]; if (!r) return null;
+  const [s, n, w, e] = r.boundingbox.map(Number), bbox = [s, w, n, e], name = r.name || r.display_name.split(',')[0];
+  const key = `n:${r.osm_type}${r.osm_id}`, area = /Polygon/.test(r.geojson?.type);
+  if (area && bboxKm2(bbox) >= 100) return { name, key, geo: r.geojson, bbox };
+  if (!area && bboxKm2(bbox) >= 300) return { name, key, bbox };   // z. B. Gebirgszug als Linie
+  // Ort oder kleines Gebiet: Umkreis von 15 km
+  const lat = Number(r.lat), lon = Number(r.lon), dl = 15 / 111, dn = 15 / (111 * Math.cos(rad(lat)));
+  return { name: `${name} und Umgebung`, key, center: [lat, lon], radius: 15000, bbox: [lat - dl, lon - dn, lat + dl, lon + dn] };
+}
+async function findSnowRegion(text) {
+  const n = normTxt(text); if (!n) return null;
+  let r = curatedRegion(n, false), d = null;
+  if (!r) { d = parseSnowDir(n); r = d && curatedRegion(d.rest, true); if (!r) d = null; }
+  if (!r) r = curatedRegion(n, true);
+  if (r) return withDir({ name: r.name, key: `c:${r.name}`, poly: r.poly, bbox: polyBbox(r.poly) }, d);
+  let reg = await nominatimRegion(text);
+  if (!reg && (d = parseSnowDir(n))) {
+    const rest = text.trim().replace(/^(nord|süd|sued|ost|west)(lich(e[rsnm]?)?)?[\s-]*/i, '');
+    reg = rest && await nominatimRegion(rest); if (reg) return withDir(reg, d);
+  }
+  return reg;
+}
+function inPoly(pts, lat, lon) {   // pts: [[Breite, Länge], …], gerade-ungerade-Regel
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ai, oi] = pts[i], [aj, oj] = pts[j];
+    if ((ai > lat) !== (aj > lat) && lon < (oj - oi) * (lat - ai) / (aj - ai) + oi) c = !c;
+  }
+  return c;
+}
+function inGeo(g, lat, lon) {   // GeoJSON [Länge, Breite]; Löcher über die gerade-ungerade-Regel aller Ringe
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  return polys.some(rings => rings.reduce((c, ring) => inPoly(ring.map(([x, y]) => [y, x]), lat, lon) ? !c : c, false));
+}
+function inSnowRegion(reg, p) {
+  if (reg.half) {
+    const { dir, mlat, mlon } = reg.half;
+    if ((dir === 'nord' && p.lat < mlat) || (dir === 'sud' && p.lat >= mlat) || (dir === 'ost' && p.lon < mlon) || (dir === 'west' && p.lon >= mlon)) return false;
+  }
+  if (reg.poly) return inPoly(reg.poly, p.lat, p.lon);
+  if (reg.geo) return inGeo(reg.geo, p.lat, p.lon);
+  if (reg.center) return distKm(reg.center[0], reg.center[1], p.lat, p.lon) <= reg.radius / 1000;
+  const [s, w, n, e] = reg.bbox; return p.lat >= s && p.lat <= n && p.lon >= w && p.lon <= e;
+}
+// Orte aus OpenStreetMap (Overpass); in großen Gebieten ohne Weiler bzw. nur Städte
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const LS_SNOWPL = 'wetterapp.snowPlaces';
+async function overpassPlaces(filter, kinds) {
+  const q = `[out:csv(::lat,::lon,name,ele;false)][timeout:60];node[place~"^(${kinds.join('|')})$"][name]${filter};out;`;
+  let err = null;
+  for (const u of OVERPASS) {
+    try {
+      const r = await fetch(u, { method: 'POST', body: new URLSearchParams({ data: q }) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.text()).split('\n').map(l => l.split('\t')).filter(a => a.length >= 3 && a[2] && isFinite(parseFloat(a[0])))
+        .map(([lat, lon, name, ele]) => ({ lat: Number(lat), lon: Number(lon), name, ele: isFinite(parseFloat(ele)) ? Math.round(parseFloat(ele)) : null }));
+    } catch (e) { err = e; }
+  }
+  throw new Error(`Ortsliste nicht abrufbar (${err?.message || 'keine Verbindung'})`);
+}
+async function snowRegionPlaces(reg) {
+  let store = {}; try { store = JSON.parse(localStorage.getItem(LS_SNOWPL) || '{}'); } catch { }
+  const c = store[reg.key];
+  if (c && Date.now() - c.ts < 30 * 86400000) return c.l.map(([lat, lon, name, ele]) => ({ lat, lon, name, ele }));
+  const km2 = bboxKm2(reg.bbox), kinds = km2 < 12000 ? ['city', 'town', 'village', 'hamlet'] : km2 < 40000 ? ['city', 'town', 'village'] : ['city', 'town'];
+  const filter = reg.center ? `(around:${reg.radius},${reg.center[0]},${reg.center[1]})`
+    : reg.poly ? `(poly:"${reg.poly.map(([a, b]) => `${a} ${b}`).join(' ')}")` : `(${reg.bbox.map(v => v.toFixed(4)).join(',')})`;
+  const list = await overpassPlaces(filter, kinds);
+  if (list.length && list.length <= 6000) {
+    store[reg.key] = { ts: Date.now(), l: list.map(p => [+p.lat.toFixed(4), +p.lon.toFixed(4), p.name, p.ele]) };
+    for (const k of Object.keys(store).sort((a, b) => store[b].ts - store[a].ts).slice(6)) delete store[k];   // nur die letzten 6 Gebiete
+    try { localStorage.setItem(LS_SNOWPL, JSON.stringify(store)); } catch { }
+  }
+  return list;
+}
+let snowCur = null, snowSeq = 0, snowListT = null, snowAll = false, snowGroupReg = null;
+const snowListSoon = () => { clearTimeout(snowListT); snowListT = setTimeout(renderSnowList, 150); };
+async function snowSearch(text, quiet = false) {
+  text = String(text || '').trim(); if (!text) return;
+  const box = $('#snowList'), seq = ++snowSeq;
+  box.innerHTML = '<div class="muted">Suche Gebiet …</div>';
+  try {
+    await loadSnowLayers();
+    if (!snowMeta.grids) throw new Error('Die Vorhersagedaten zur Schneehöhe sind noch nicht bereit – bitte später erneut versuchen.');
+    const reg = await findSnowRegion(text);
+    if (seq !== snowSeq) return;
+    if (!reg) { box.innerHTML = `<div class="muted">„${esc(text)}“ nicht gefunden. Beispiele: ${SNOW_REGIONS.slice(0, 4).map(r => r.name).join(', ')}, Oberpfalz, Sachsen.</div>`; return; }
+    box.innerHTML = `<div class="muted">Lade Orte in ${esc(reg.name)} …</div>`;
+    const places = (await snowRegionPlaces(reg)).filter(p => inSnowRegion(reg, p)).map(placeIx).filter(p => p.ix.d2 >= 0 || p.ix.eu >= 0);
+    await snowHeights(places);
+    if (seq !== snowSeq) return;
+    if (!places.length) { box.innerHTML = `<div class="muted">In ${esc(reg.name)} keine Orte gefunden.</div>`; return; }
+    S.snowRegion = text; save();
+    snowCur = { reg, places }; snowAll = false;
+    if (snowIdx === 0 && !quiet) { const c = snowCols(); if (c[1] != null) showSnowFrame(c[1], false); }   // gleich „morgen früh“
+    drawSnowRegion(true);
+    await renderSnowList();
+  } catch (e) { if (seq === snowSeq) box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+}
+function drawSnowRegion(fit) {
+  if (!map) return;
+  if (snowGroupReg) map.removeLayer(snowGroupReg);
+  snowGroupReg = null;
+  if (!snowCur || S.mapMode !== 'snow') return;
+  const reg = snowCur.reg, st = { color: '#0b5cab', weight: 2, dashArray: '6 5', fill: false, interactive: false };
+  const outline = reg.poly ? L.polygon(reg.poly, st) : reg.geo ? L.geoJSON(reg.geo, { style: () => st, interactive: false })
+    : reg.center ? L.circle(reg.center, { ...st, radius: reg.radius }) : L.rectangle([[reg.bbox[0], reg.bbox[1]], [reg.bbox[2], reg.bbox[3]]], st);
+  snowGroupReg = L.layerGroup([outline, L.layerGroup()]).addTo(map);
+  if (fit) {
+    const ps = snowCur.places;
+    const b = L.latLngBounds(ps.map(p => [p.lat, p.lon]));
+    if (b.isValid()) map.fitBounds(b, { padding: [20, 20], maxZoom: 11 });
+  }
+}
+function drawSnowMarkers(rows) {
+  if (!snowGroupReg) return;
+  const g = snowGroupReg.getLayers()[1]; g.clearLayers();
+  for (const r of rows) {
+    const v = r.v[r.sel], c = snowColor(v);
+    L.circleMarker([r.p.lat, r.p.lon], { radius: 5, weight: 1.5, color: '#0b3d6e', fillColor: c ? c.bg : '#fff', fillOpacity: 1 })
+      .bindTooltip(`${esc(r.p.name)}: ${cmTxt(v)}`).on('click', (e) => { L.DomEvent.stop(e); showSnowAt(L.latLng(r.p.lat, r.p.lon)); }).addTo(g);
+  }
+}
+async function renderSnowList() {
+  const cur = snowCur, box = $('#snowList'); if (!cur || !snowMeta?.grids) return;
+  const cols = snowCols(); if (!cols.includes(snowIdx)) cols.push(snowIdx);
+  let vals;
+  try { vals = await Promise.all(cols.map(k => snowValues(k, cur.places))); }
+  catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  if (cur !== snowCur) return;
+  const sel = cols.indexOf(snowIdx), min = S.snowMin || 0, hgt = (p) => p.ele ?? p.mh ?? 0;
+  const all = cur.places.map((p, i) => ({ p, sel, v: vals.map(a => a?.[i]?.cm ?? null) }));
+  const shown = all.filter(r => (r.v[sel] ?? -1) >= min).sort((a, b) => (b.v[sel] ?? -1) - (a.v[sel] ?? -1) || hgt(b.p) - hgt(a.p));
+  const list = snowAll ? shown : shown.slice(0, 30);
+  const cell = (v, j) => {
+    const c = snowColor(v), txt = v == null ? '–' : v === Infinity ? 'Gl.' : fmt(v, 0);
+    return `<td class="${j === sel ? 'sel' : ''}"><span class="sv${c ? '' : ' none'}"${c ? ` style="background:${c.bg};color:${c.fg}"` : ''}>${txt}</span></td>`;
+  };
+  const fr = snowFrames(); let lastD2 = -1; fr.forEach((f, k) => { if (f.layers.some(l => l.grid === 'd2')) lastD2 = k; });
+  const usesEu = cols.some(k => k > lastD2) && lastD2 < fr.length - 1;
+  box.innerHTML = `<div class="snowhead"><b>${esc(cur.reg.name)}</b><span class="muted">${shown.length} von ${cur.places.length} Orten</span>`
+    + `<span class="seg" id="snowMinSeg">${[0, 1, 5, 10, 20].map(v => `<button type="button" data-min="${v}" class="${v === min ? 'active' : ''}">${v ? `ab ${v} cm` : 'alle'}</button>`).join('')}</span></div>`
+    + (list.length ? `<div class="snowscroll"><table class="snowtbl"><thead><tr><th>Ort</th><th>Höhe</th>${cols.map((k, j) => `<th data-k="${k}" class="${j === sel ? 'sel' : ''}" title="Zeitpunkt auf der Karte zeigen">${snowHead(k)}</th>`).join('')}</tr></thead><tbody>`
+      + list.map((r, i) => `<tr data-i="${i}"><td class="ort">${esc(r.p.name)}</td><td class="hm">${r.p.ele != null ? `${fmt(r.p.ele, 0)} m` : r.p.mh != null ? `≈${fmt(r.p.mh, 0)} m` : '–'}</td>${r.v.map(cell).join('')}</tr>`).join('')
+      + `</tbody></table></div>` : `<div class="muted">Keine Orte mit ${min ? `mindestens ${min} cm` : 'Schnee'} ${snowIdx ? snowLabel(snowIdx) : 'jetzt'}.</div>`)
+    + (shown.length > list.length ? `<button type="button" class="linkbtn" id="snowMore">alle ${shown.length} Orte zeigen</button>` : '')
+    + `<div class="muted snownote">Schneehöhe in cm, Modellwert des DWD für den Ort (keine Messung). Sortiert nach dem gewählten Zeitpunkt –`
+    + ` Spalte antippen, um ihn auf der Karte zu zeigen. Höhe aus OpenStreetMap, ≈ = Höhe im Modell.`
+    + (usesEu ? ` ICON-D2 (2,2 km) bis ${snowLabel(lastD2)}, danach ICON-EU (6,5 km): gröber, die Werte können am Übergang springen.` : '') + `</div>`;
+  box.querySelectorAll('#snowMinSeg button').forEach(b => b.onclick = () => { S.snowMin = Number(b.dataset.min); save(); renderSnowList(); });
+  box.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => { stopSnowPlay(); showSnowFrame(Number(th.dataset.k)); });
+  box.querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => {
+    const p = list[Number(tr.dataset.i)].p; if (!map) return;
+    mapCard().scrollIntoView({ behavior: 'smooth', block: 'start' });
+    map.setView([p.lat, p.lon], Math.max(map.getZoom(), 11)); showSnowAt(L.latLng(p.lat, p.lon));
+  });
+  const more = $('#snowMore'); if (more) more.onclick = () => { snowAll = true; renderSnowList(); };
+  drawSnowMarkers(list.slice(0, 60));
+}
+function initSnowSearch() {
+  $('#snowRegions').innerHTML = SNOW_REGIONS.map(r => `<option value="${esc(r.name)}">`).join('');
+  $('#snowQuery').value = S.snowRegion || '';
+  $('#snowForm').onsubmit = (e) => { e.preventDefault(); $('#snowQuery').blur(); snowSearch($('#snowQuery').value); };
+  $('#btnSnowPlay').innerHTML = I('play'); $('#btnSnowPlay').onclick = toggleSnowPlay;
+  $('#btnSnowNow').onclick = () => { stopSnowPlay(); showSnowFrame(0); };
+  $('#snowSlider').oninput = (e) => { stopSnowPlay(); showSnowFrame(Number(e.target.value)); };
+}
 function setMapMode(mode, persist = true) {
   S.mapMode = mode; if (persist) save();
   const tabs = { radar: '#tabRadar', sat: '#tabSat', both: '#tabBoth', wind: '#tabWind', warn: '#tabWarn', snow: '#tabSnow' };
@@ -1831,6 +2213,7 @@ function setMapMode(mode, persist = true) {
   $('#radarLegend').style.display = radar ? '' : 'none';
   $('#warnLegend').style.display = mode === 'warn' ? '' : 'none';
   $('#snowLegend').style.display = mode === 'snow' ? '' : 'none';
+  $('#snowBar').hidden = mode !== 'snow' || snowFrames().length < 2; $('#snowRegion').hidden = mode !== 'snow';
   $('#mapTitle').textContent = { radar: 'Regenradar', sat: 'Satellitenbild', both: 'Radar & Satellit', wind: 'Windströmung', warn: 'Wetterwarnungen', snow: 'Schneehöhe' }[mode];
   if (!radar) stopAnim();
   if (wind) {
@@ -1841,9 +2224,12 @@ function setMapMode(mode, persist = true) {
     if (radar) showFrame(anim.idx);
     if (mode === 'sat' || mode === 'both') { satLayer.setParams({ layers: satLayerName() }, true); satLayer.addTo(map); } else map.removeLayer(satLayer);
     if (mode === 'warn') { warnLayer.setParams({ _t: Math.floor(Date.now() / (10 * MIN)) }, true); warnLayer.addTo(map); } else map.removeLayer(warnLayer);
-    if (mode === 'snow') loadSnowLayers().then(() => { if (S.mapMode === 'snow') snowGroup.addTo(map); })
-      .catch(e => { toast(`Schneekarte nicht abrufbar (${e.message}).`, 5000); });
-    else if (snowGroup) map.removeLayer(snowGroup);
+    if (mode === 'snow') loadSnowLayers().then(() => {
+      if (S.mapMode !== 'snow') return;
+      snowShown = null; showSnowFrame(snowIdx, false); drawSnowRegion(false);
+      if (snowCur) snowListSoon(); else if (S.snowRegion) snowSearch(S.snowRegion, true);
+    }).catch(e => { toast(`Schneekarte nicht abrufbar (${e.message}).`, 5000); });
+    else { clearSnowLayers(); stopSnowPlay(); drawSnowRegion(false); }
     setTimeout(() => map.invalidateSize(), 50);
   }
   updateMapTime();
@@ -1915,8 +2301,9 @@ function updateMapTime() {
   if (m === 'wind') parts.push('Windy.com · ECMWF-Modell');
   if (m === 'warn') parts.push('DWD-Warnungen nach Gemeinden · Gebiet antippen für Details');
   if (m === 'snow') {
-    const r = snowMeta?.layers?.[snowMeta.layers.length - 1]?.run;
-    parts.push(`DWD ICON-D2/ICON-EU${r ? `, Stand ${new Date(r).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · Ort antippen für Wert`);
+    const ls = snowFrames()[snowIdx]?.layers || [], d2 = ls.some(l => l.grid === 'd2' || l.model === 'ICON-D2');
+    const r = snowMeta?.runs?.['ICON-D2'] || snowMeta?.layers?.[snowMeta.layers.length - 1]?.run;
+    parts.push(`DWD ${!ls.length || d2 ? 'ICON-D2/ICON-EU' : 'ICON-EU (gröber)'}${r ? `, Lauf ${new Date(r).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · Ort antippen für Werte`);
   }
   if (m === 'radar' || m === 'both') parts.push('DWD-Radar, 10-Minuten-Schritte');
   if (m === 'sat' || m === 'both') parts.push(`Satellit ${isDayLayer() ? 'Echtfarben' : 'Infrarot'} (ca. 10–20 min Verzug)`);
@@ -1925,7 +2312,7 @@ function updateMapTime() {
 function refreshSat() {
   if (map && satLayer) satLayer.setParams({ _t: Math.floor(Date.now() / (5 * MIN)), layers: satLayerName() });
   if (map && warnLayer && S.mapMode === 'warn') warnLayer.setParams({ _t: Math.floor(Date.now() / (10 * MIN)) });
-  if (map && S.mapMode === 'snow') loadSnowLayers().then(() => { if (S.mapMode === 'snow' && !map.hasLayer(snowGroup)) snowGroup.addTo(map); }).catch(() => { });
+  if (map && S.mapMode === 'snow') loadSnowLayers().catch(() => { });
 }
 function drawMarker() {
   if (!S.loc || !map) return;
@@ -2330,7 +2717,7 @@ function init() {
   $('#searchForm').onsubmit = (e) => { e.preventDefault(); doSearch(); };
   $('#tabRadar').onclick = () => setMapMode('radar'); $('#tabSat').onclick = () => setMapMode('sat');
   $('#tabBoth').onclick = () => setMapMode('both'); $('#tabWind').onclick = () => setMapMode('wind'); $('#tabWarn').onclick = () => setMapMode('warn'); $('#tabSnow').onclick = () => setMapMode('snow');
-  initMapFull(); initDays(); initShare();
+  initMapFull(); initDays(); initShare(); initSnowSearch();
   $('#btnPlay').onclick = playAnim;
   $('#btnAnimNow').onclick = () => { stopAnim(); showFrame(anim.nowIdx); };
   $('#animSlider').oninput = (e) => { stopAnim(); showFrame(Number(e.target.value)); };

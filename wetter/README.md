@@ -1,4 +1,24 @@
-# Wetter-App (PWA) – Version 3.27.0
+# Wetter-App (PWA) – Version 3.28.0
+
+## Neu in 3.28
+- Schneekarte mit Vorhersage: Ein Schieberegler unter der Karte (Reiter „Schnee“) zeigt die Schneehöhe jetzt und alle
+  6 Stunden bis etwa 5 Tage voraus (7, 13, 19 und 1 Uhr), mit Abspielknopf. Bis +48 h aus DWD ICON-D2 (2,2 km), danach
+  aus ICON-EU (6,5 km, gröber). Antippen eines Ortes zeigt die Schneehöhe zum gewählten Zeitpunkt, jetzt und an den
+  nächsten Morgen.
+- Schnee-Suche nach Region: Unter der Karte eine Region oder Gegend eingeben, z. B. „Harz“, „Oberpfalz“, „Sachsen“ oder
+  „südlicher Thüringer Wald“. Die App listet die Orte dort mit Höhe und Schneehöhe jetzt und an den nächsten drei Morgen,
+  sortiert nach dem gewählten Zeitpunkt (Spaltenkopf antippen), mit Filter „ab 1/5/10/20 cm“. Die Orte erscheinen als Punkte
+  auf der Karte, Antippen einer Zeile springt dorthin.
+  - Bekannte Mittelgebirge und Wintersportgegenden (Harz, Thüringer Wald, Erzgebirge, Rhön, Fichtelgebirge, Bayerischer Wald,
+    Schwarzwald, Sauerland, Allgäu, Bayerische Alpen u. a.) sind als grobe Umrisse hinterlegt; „nördlicher/südlicher/östlicher/
+    westlicher …“ bzw. „Süd-…“, „Ost…“ nimmt die entsprechende Hälfte. Alles andere (Bundesländer, Regierungsbezirke,
+    Landkreise, einzelne Orte mit 15 km Umkreis) sucht Nominatim.
+  - Die Orte (Städte, Dörfer, in kleineren Gebieten auch Weiler) kommen aus OpenStreetMap über die Overpass API und werden
+    für die letzten 6 Gebiete gespeichert. Die Schneehöhe liest die App aus Datenbildern der GitHub Action, nicht pro Ort
+    bei Open-Meteo – auch große Gebiete mit Tausenden Orten kosten also keine Abrufe.
+- Die GitHub Action „Schneekarte“ (`../tools/schneekarte.py`) erzeugt dafür je Zeitpunkt ein Kartenbild und ein
+  Graustufenbild mit der Schneehöhe in cm sowie die Modellhöhe; `schnee.json` listet die Zeitpunkte (`frames`) und Gitter.
+  Die bisherigen Dateien (`schnee-d2.png`, `schnee-eu.png`, `layers`) bleiben für ältere App-Versionen erhalten.
 
 ## Neu in 3.27
 - Orte außerhalb Europas (z. B. Antarktis): Gibt es keine Messstation in der Nähe (Bright Sky liefert dann 404), zeigt
