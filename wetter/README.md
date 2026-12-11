@@ -1,6 +1,8 @@
-# Wetter-App (PWA) – Version 3.28.0
+# Wetter-App (PWA) – Version 3.28.1
 
 ## Neu in 3.28
+- 3.28.1: Schnee-Suche mit Höhengrenze – standardmäßig nur Orte ab 600 m, umstellbar auf alle Höhen, ab 400, 800 oder
+  1000 m (wird gespeichert). Höhe aus OpenStreetMap, fehlt sie, die Modellhöhe. Die Zahl der Orte steht weiterhin dabei.
 - Schneekarte mit Vorhersage: Ein Schieberegler unter der Karte (Reiter „Schnee“) zeigt die Schneehöhe jetzt und alle
   6 Stunden bis etwa 5 Tage voraus (7, 13, 19 und 1 Uhr), mit Abspielknopf. Bis +48 h aus DWD ICON-D2 (2,2 km), danach
   aus ICON-EU (6,5 km, gröber). Antippen eines Ortes zeigt die Schneehöhe zum gewählten Zeitpunkt, jetzt und an den
