@@ -142,6 +142,20 @@
         </span>
         <span class="legend" id="snowLegend" style="display:none"></span>
       </div>
+      <div class="anim" id="snowBar" hidden>
+        <button type="button" id="btnSnowPlay" title="Vorhersage abspielen" aria-label="Vorhersage abspielen"></button>
+        <input type="range" id="snowSlider" min="0" max="0" value="0" aria-label="Zeitpunkt der Schneehöhe">
+        <span id="snowTime" class="mono">–</span>
+        <button type="button" id="btnSnowNow" class="small">Jetzt</button>
+      </div>
+      <div class="snowregion" id="snowRegion" hidden>
+        <form id="snowForm" class="snowform" autocomplete="off">
+          <input type="search" id="snowQuery" list="snowRegions" placeholder="Region oder Gegend, z. B. Harz, Oberpfalz" aria-label="Region oder Gegend">
+          <button type="submit" id="btnSnowSearch">Orte zeigen</button>
+        </form>
+        <datalist id="snowRegions"></datalist>
+        <div id="snowList" class="small"></div>
+      </div>
     </section>
 
     <section data-sec="pollen" class="card pollen" id="pollenCard">
@@ -167,7 +181,9 @@
         (nur in der Android-App; Verzögerungen gegenüber meteoalarm.org möglich). Warngebiete: MeteoAlarm,
         © EuroGeographics für die Verwaltungsgrenzen (Eurostat GISCO), Gemeinden → ORP: ČSÚ.
         Satellit: <a href="https://view.eumetsat.int/" target="_blank" rel="noopener">EUMETSAT</a> (CC BY 4.0).
-        Schneehöhe: DWD ICON-D2 und ICON-EU (Modellwerte, alle 3 Stunden neu).
+        Schneehöhe: DWD ICON-D2 und ICON-EU (Modellwerte, alle 3 Stunden neu). Orte und Gebiete der Schnee-Suche:
+        © OpenStreetMap-Mitwirkende über <a href="https://overpass-api.de/" target="_blank" rel="noopener">Overpass API</a>
+        und <a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a> (ODbL).
         Wind: <a href="https://www.windy.com/" target="_blank" rel="noopener">Windy.com</a>.
         Karte: © GeoBasis-DE / <a href="https://www.bkg.bund.de" target="_blank" rel="noopener">BKG</a> <span id="bkgYear"></span>
         <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.

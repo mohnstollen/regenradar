@@ -235,8 +235,37 @@ a { color: var(--primary); }
 .anim { display: flex; align-items: center; gap: .5rem; margin-top: .45rem; }
 .anim button { border: 1px solid var(--line2); background: var(--bg); color: var(--text); border-radius: 8px; height: 34px; min-width: 38px; cursor: pointer; font: inherit; display: grid; place-items: center; padding: 0 .55rem; }
 .anim input[type=range] { flex: 1; min-width: 60px; accent-color: var(--primary); }
-#animTime { white-space: nowrap; font-size: .85rem; min-width: 8.5rem; text-align: center; }
-#animTime.fc { color: #c35a00; font-weight: 600; }
+#animTime, #snowTime { white-space: nowrap; font-size: .85rem; min-width: 8.5rem; text-align: center; }
+#animTime.fc, #snowTime.fc { color: #c35a00; font-weight: 600; }
+/* Schnee-Suche */
+.snowregion { margin-top: .6rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.snowform { display: flex; gap: .4rem; }
+.snowform input { flex: 1; min-width: 0; padding: .45rem .6rem; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); font: inherit; font-size: .95rem; }
+.snowform button { border: 0; background: var(--primary); color: #fff; border-radius: 8px; padding: 0 .8rem; font: inherit; font-size: .9rem; cursor: pointer; white-space: nowrap; }
+.snowhead { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin: .55rem 0 .35rem; }
+.snowhead .seg { margin-left: auto; }
+.snowhead .seg button { padding: .25rem .5rem; font-size: .78rem; }
+.snowscroll { overflow-x: auto; }
+.snowtbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.snowtbl th, .snowtbl td { padding: .28rem .3rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.snowtbl th { font-weight: 600; font-size: .72rem; line-height: 1.2; color: var(--muted); vertical-align: bottom; }
+.snowtbl th[data-k] { cursor: pointer; text-align: center; }
+.snowtbl td:not(.ort):not(.hm) { text-align: center; }
+.snowtbl th:first-child, .snowtbl td.ort { text-align: left; }
+.snowtbl td.ort { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.snowtbl td.hm { color: var(--muted); }
+.snowtbl .sel { background: rgba(47,155,224,.13); }
+.snowtbl th.sel { color: var(--text); }
+.snowtbl tbody tr { cursor: pointer; }
+.snowtbl tbody tr:hover td { background: var(--tile); }
+.sv { display: inline-block; min-width: 2.2em; padding: 0 .3em; border-radius: 5px; font-weight: 600; }
+.sv.none { font-weight: 400; color: var(--muted); }
+.snownote { margin-top: .45rem; font-size: .78rem; }
+.snowpop { display: flex; flex-wrap: wrap; gap: .2rem .7rem; margin: .35rem 0 .3rem; }
+.snowpop span { display: inline-flex; flex-direction: column; align-items: center; font-weight: 600; }
+.snowpop span.sel { color: #c35a00; }
+.snowpop small { font-weight: 400; font-size: .72rem; color: #6b7a8c; }
+.mapcard.full .snowregion { display: none; }
 .map-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem; margin-top: .45rem; color: var(--muted); }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin: 0 3px 0 8px; vertical-align: -1px; }
 /* Karten als Bild teilen */
