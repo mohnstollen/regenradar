@@ -12,7 +12,7 @@
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.28.0';
+const APP_VERSION = '3.28.1';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
@@ -2167,9 +2167,10 @@ async function renderSnowList() {
   try { vals = await Promise.all(cols.map(k => snowValues(k, cur.places))); }
   catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
   if (cur !== snowCur) return;
-  const sel = cols.indexOf(snowIdx), min = S.snowMin || 0, hgt = (p) => p.ele ?? p.mh ?? 0;
+  const sel = cols.indexOf(snowIdx), min = S.snowMin || 0, minH = S.snowMinH ?? 600, hgt = (p) => p.ele ?? p.mh ?? 0;
   const all = cur.places.map((p, i) => ({ p, sel, v: vals.map(a => a?.[i]?.cm ?? null) }));
-  const shown = all.filter(r => (r.v[sel] ?? -1) >= min).sort((a, b) => (b.v[sel] ?? -1) - (a.v[sel] ?? -1) || hgt(b.p) - hgt(a.p));
+  const high = all.filter(r => hgt(r.p) >= minH);   // Höhe aus OSM, sonst Modellhöhe
+  const shown = high.filter(r => (r.v[sel] ?? -1) >= min).sort((a, b) => (b.v[sel] ?? -1) - (a.v[sel] ?? -1) || hgt(b.p) - hgt(a.p));
   const list = snowAll ? shown : shown.slice(0, 30);
   const cell = (v, j) => {
     const c = snowColor(v), txt = v == null ? '–' : v === Infinity ? 'Gl.' : fmt(v, 0);
@@ -2178,15 +2179,17 @@ async function renderSnowList() {
   const fr = snowFrames(); let lastD2 = -1; fr.forEach((f, k) => { if (f.layers.some(l => l.grid === 'd2')) lastD2 = k; });
   const usesEu = cols.some(k => k > lastD2) && lastD2 < fr.length - 1;
   box.innerHTML = `<div class="snowhead"><b>${esc(cur.reg.name)}</b><span class="muted">${shown.length} von ${cur.places.length} Orten</span>`
-    + `<span class="seg" id="snowMinSeg">${[0, 1, 5, 10, 20].map(v => `<button type="button" data-min="${v}" class="${v === min ? 'active' : ''}">${v ? `ab ${v} cm` : 'alle'}</button>`).join('')}</span></div>`
-    + (list.length ? `<div class="snowscroll"><table class="snowtbl"><thead><tr><th>Ort</th><th>Höhe</th>${cols.map((k, j) => `<th data-k="${k}" class="${j === sel ? 'sel' : ''}" title="Zeitpunkt auf der Karte zeigen">${snowHead(k)}</th>`).join('')}</tr></thead><tbody>`
-      + list.map((r, i) => `<tr data-i="${i}"><td class="ort">${esc(r.p.name)}</td><td class="hm">${r.p.ele != null ? `${fmt(r.p.ele, 0)} m` : r.p.mh != null ? `≈${fmt(r.p.mh, 0)} m` : '–'}</td>${r.v.map(cell).join('')}</tr>`).join('')
-      + `</tbody></table></div>` : `<div class="muted">Keine Orte mit ${min ? `mindestens ${min} cm` : 'Schnee'} ${snowIdx ? snowLabel(snowIdx) : 'jetzt'}.</div>`)
+    + `</div><div class="snowfilt"><span>Höhe ab</span><span class="seg" id="snowHSeg">${[0, 400, 600, 800, 1000].map(v => `<button type="button" data-h="${v}" class="${v === minH ? 'active' : ''}">${v || 'alle'}</button>`).join('')}</span><span>m</span></div>`
+    + `<div class="snowfilt"><span>Schnee ab</span><span class="seg" id="snowMinSeg">${[0, 1, 5, 10, 20].map(v => `<button type="button" data-min="${v}" class="${v === min ? 'active' : ''}">${v || 'alle'}</button>`).join('')}</span><span>cm</span></div>`
+    + (list.length ? `<div class="snowscroll"><table class="snowtbl"><thead><tr><th>Ort</th><th>Höhe<br>m</th>${cols.map((k, j) => `<th data-k="${k}" class="${j === sel ? 'sel' : ''}" title="Zeitpunkt auf der Karte zeigen">${snowHead(k)}</th>`).join('')}</tr></thead><tbody>`
+      + list.map((r, i) => `<tr data-i="${i}"><td class="ort">${esc(r.p.name)}</td><td class="hm">${r.p.ele != null ? fmt(r.p.ele, 0) : r.p.mh != null ? `≈${fmt(r.p.mh, 0)}` : '–'}</td>${r.v.map(cell).join('')}</tr>`).join('')
+      + `</tbody></table></div>` : `<div class="muted">Keine Orte${minH ? ` ab ${minH} m` : ''} mit ${min ? `mindestens ${min} cm` : 'Schnee'} ${snowIdx ? snowLabel(snowIdx) : 'jetzt'}${!high.length && minH ? ' – in diesem Gebiet liegt kein Ort so hoch, Höhengrenze senken' : ''}.</div>`)
     + (shown.length > list.length ? `<button type="button" class="linkbtn" id="snowMore">alle ${shown.length} Orte zeigen</button>` : '')
     + `<div class="muted snownote">Schneehöhe in cm, Modellwert des DWD für den Ort (keine Messung). Sortiert nach dem gewählten Zeitpunkt –`
     + ` Spalte antippen, um ihn auf der Karte zu zeigen. Höhe aus OpenStreetMap, ≈ = Höhe im Modell.`
     + (usesEu ? ` ICON-D2 (2,2 km) bis ${snowLabel(lastD2)}, danach ICON-EU (6,5 km): gröber, die Werte können am Übergang springen.` : '') + `</div>`;
   box.querySelectorAll('#snowMinSeg button').forEach(b => b.onclick = () => { S.snowMin = Number(b.dataset.min); save(); renderSnowList(); });
+  box.querySelectorAll('#snowHSeg button').forEach(b => b.onclick = () => { S.snowMinH = Number(b.dataset.h); snowAll = false; save(); renderSnowList(); });
   box.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => { stopSnowPlay(); showSnowFrame(Number(th.dataset.k)); });
   box.querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => {
     const p = list[Number(tr.dataset.i)].p; if (!map) return;

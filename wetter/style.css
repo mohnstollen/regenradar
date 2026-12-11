@@ -243,8 +243,9 @@ a { color: var(--primary); }
 .snowform input { flex: 1; min-width: 0; padding: .45rem .6rem; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); font: inherit; font-size: .95rem; }
 .snowform button { border: 0; background: var(--primary); color: #fff; border-radius: 8px; padding: 0 .8rem; font: inherit; font-size: .9rem; cursor: pointer; white-space: nowrap; }
 .snowhead { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin: .55rem 0 .35rem; }
-.snowhead .seg { margin-left: auto; }
-.snowhead .seg button { padding: .25rem .5rem; font-size: .78rem; }
+.snowfilt { display: flex; align-items: center; gap: .4rem; margin: .25rem 0; color: var(--muted); }
+.snowfilt > span:first-child { min-width: 4.6rem; }
+.snowfilt .seg button { padding: .22rem .55rem; font-size: .8rem; }
 .snowscroll { overflow-x: auto; }
 .snowtbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .snowtbl th, .snowtbl td { padding: .28rem .3rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -252,7 +253,7 @@ a { color: var(--primary); }
 .snowtbl th[data-k] { cursor: pointer; text-align: center; }
 .snowtbl td:not(.ort):not(.hm) { text-align: center; }
 .snowtbl th:first-child, .snowtbl td.ort { text-align: left; }
-.snowtbl td.ort { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.snowtbl td.ort { max-width: 8.5rem; overflow: hidden; text-overflow: ellipsis; }
 .snowtbl td.hm { color: var(--muted); }
 .snowtbl .sel { background: rgba(47,155,224,.13); }
 .snowtbl th.sel { color: var(--text); }
