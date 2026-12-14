@@ -1,0 +1,224 @@
+# Wetter per Signal: jeden Abend um 19 Uhr die Vorhersage für morgen in die Signal-Gruppe „Wetter“.
+# Text wie die Abendmeldung der Android-App (tools/signal_wetter.py), gesendet mit signal-cli von einer eigenen Nummer.
+# Einrichtung und Bedienung: tools/SIGNAL.md
+#
+# Die Signal-Schlüssel des Absenders liegen verschlüsselt (Secret SIGNAL_SCHLUESSEL) im Actions-Cache und werden nach
+# jedem Lauf neu abgelegt. Ins Protokoll (bei öffentlichen Repos für alle sichtbar) kommen keine eingehenden Nachrichten
+# und keine Mitgliederlisten.
+name: Wetter per Signal
+
+on:
+  schedule:
+    # GitHub rechnet in UTC und startet oft verspätet: beide Läufe liegen vor 19 Uhr Ortszeit (Sommer bzw. Winter),
+    # der passende wartet bis 19:00, der andere endet sofort bzw. sieht, dass heute schon gesendet wurde.
+    - cron: '41 16 * * *'
+    - cron: '41 17 * * *'
+  workflow_dispatch:
+    inputs:
+      aktion:
+        description: 'Was tun?'
+        type: choice
+        default: vorschau
+        options:
+          - vorschau        # nur den Text ins Protokoll schreiben, nichts senden
+          - senden          # jetzt in die Gruppe senden (Test)
+          - gruppen         # Einladungen annehmen und Gruppen auflisten
+          - registrieren    # Schritt 1 der Einrichtung: Nummer bei Signal anmelden (braucht captcha)
+          - bestaetigen     # Schritt 2 der Einrichtung: Code aus SMS/Anruf eingeben (braucht code)
+      captcha:
+        description: 'Nur für „registrieren“: Link von signalcaptchas.org (signalcaptcha://…)'
+        required: false
+      sprachanruf:
+        description: 'Nur für „registrieren“: Code per Anruf statt SMS (Festnetznummer)'
+        type: boolean
+        default: false
+      code:
+        description: 'Nur für „bestaetigen“: der 6-stellige Code'
+        required: false
+
+permissions:
+  contents: read
+  actions: write   # Workflow gegen die automatische Abschaltung nach 60 Tagen ohne Commits wach halten
+
+concurrency:
+  group: signal-wetter
+  cancel-in-progress: false
+
+jobs:
+  wetter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MODUS: ${{ github.event_name == 'schedule' && 'geplant' || inputs.aktion }}
+      SIGNAL_NUMMER: ${{ secrets.SIGNAL_NUMMER }}
+      SIGNAL_SCHLUESSEL: ${{ secrets.SIGNAL_SCHLUESSEL }}
+      WETTER_ORT: ${{ secrets.WETTER_ORT }}
+      WETTER_LAT: ${{ secrets.WETTER_LAT }}
+      WETTER_LON: ${{ secrets.WETTER_LON }}
+      GRUPPE: ${{ vars.WETTER_GRUPPE || 'Wetter' }}
+      TZ: Europe/Berlin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools
+            wetter/icons
+
+      - name: Planen
+        id: plan
+        run: |
+          signal=true
+          if [ "$MODUS" = geplant ]; then
+            jetzt=$(date +%H%M)
+            if [ $((10#$jetzt)) -lt 1800 ] || [ $((10#$jetzt)) -ge 2200 ]; then
+              echo "Jetzt $(date +%H:%M) Ortszeit – dieser Lauf ist für die andere Jahreszeit, nichts zu tun."
+              signal=false
+            fi
+          elif [ "$MODUS" = vorschau ]; then
+            signal=false
+          fi
+          if [ "$signal" = true ] && { [ -z "$SIGNAL_NUMMER" ] || [ -z "$SIGNAL_SCHLUESSEL" ]; }; then
+            echo "::error::Secrets SIGNAL_NUMMER und SIGNAL_SCHLUESSEL fehlen – siehe tools/SIGNAL.md"
+            exit 1
+          fi
+          echo "signal=$signal" >> "$GITHUB_OUTPUT"
+
+      - name: Vorschau
+        if: env.MODUS == 'vorschau'
+        run: python3 tools/signal_wetter.py
+
+      - name: signal-cli installieren
+        if: steps.plan.outputs.signal == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # immer die neueste Version: ältere signal-cli-Versionen lehnt der Signal-Server nach einigen Monaten ab
+          mkdir -p "$RUNNER_TEMP/sc"
+          if gh release download --repo AsamK/signal-cli --pattern '*Linux-native.tar.gz' --dir "$RUNNER_TEMP/dl"; then
+            tar xzf "$RUNNER_TEMP"/dl/*.tar.gz -C "$RUNNER_TEMP/sc"
+            bin=$(find "$RUNNER_TEMP/sc" -type f -name signal-cli | head -n1)
+          else
+            # ohne native Fassung: Java-Fassung mit dem neuesten Java des Runners
+            gh release download --repo AsamK/signal-cli --pattern 'signal-cli-*[0-9].tar.gz' --dir "$RUNNER_TEMP/dl"
+            tar xzf "$RUNNER_TEMP"/dl/*.tar.gz -C "$RUNNER_TEMP/sc"
+            bin=$(find "$RUNNER_TEMP/sc" -path '*/bin/signal-cli' | head -n1)
+            jh=$(env | grep -E '^JAVA_HOME_[0-9]+_X64=' | sort -t_ -k3 -n | tail -n1 | cut -d= -f2)
+            echo "JAVA_HOME=$jh" >> "$GITHUB_ENV"
+          fi
+          chmod +x "$bin"
+          sudo ln -sf "$bin" /usr/local/bin/signal-cli
+          signal-cli --version
+
+      - name: Signal-Zustand laden
+        if: steps.plan.outputs.signal == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: signal-state.enc
+          key: signal-state-${{ github.run_id }}
+          restore-keys: signal-state-
+
+      - name: Signal
+        id: lauf
+        if: steps.plan.outputs.signal == 'true'
+        env:
+          CAPTCHA: ${{ inputs.captcha }}
+          CODE: ${{ inputs.code }}
+          SPRACHANRUF: ${{ inputs.sprachanruf }}
+        run: |
+          set -euo pipefail
+          STATE="$RUNNER_TEMP/signal"
+          mkdir -p "$STATE" && chmod 700 "$STATE"
+          if [ -f signal-state.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SIGNAL_SCHLUESSEL -in signal-state.enc | tar xz -C "$STATE"
+          fi
+          sc() { signal-cli --config "$STATE" --trust-new-identities always -a "$SIGNAL_NUMMER" "$@"; }
+          scj() { signal-cli --config "$STATE" -o json -a "$SIGNAL_NUMMER" "$@"; }
+          heute=$(date +%F)
+
+          case "$MODUS" in
+            registrieren)
+              [ -n "$CAPTCHA" ] || { echo "::error::Feld „captcha“ ist leer – siehe tools/SIGNAL.md"; exit 1; }
+              echo "speichern=true" >> "$GITHUB_OUTPUT"
+              sc register --captcha "$CAPTCHA"
+              if [ "$SPRACHANRUF" = true ]; then
+                # Signal ruft erst an, wenn vorher eine SMS angefordert wurde und eine Minute vergangen ist
+                sleep 65
+                sc register --voice || sc register --voice --captcha "$CAPTCHA"
+              fi
+              echo "Code angefordert. Jetzt den Workflow mit „bestaetigen“ und dem Code starten."
+              exit 0 ;;
+            bestaetigen)
+              [ -n "$CODE" ] || { echo "::error::Feld „code“ ist leer"; exit 1; }
+              echo "speichern=true" >> "$GITHUB_OUTPUT"
+              sc verify "${CODE//[- ]/}"
+              sc updateProfile --given-name Wetter --about "Vorhersage für morgen, täglich 19 Uhr" --avatar wetter/icons/icon-512.png
+              echo "Fertig: Das Konto „Wetter“ ist eingerichtet. Jetzt die Nummer zur Gruppe „$GRUPPE“ hinzufügen."
+              exit 0 ;;
+          esac
+
+          if [ -z "$(ls -A "$STATE")" ]; then
+            echo "::error::Kein Signal-Konto gespeichert – erst „registrieren“ und „bestaetigen“ (tools/SIGNAL.md)"
+            exit 1
+          fi
+          if [ "$MODUS" = geplant ] && [ "$(cat "$STATE/wetter-gesendet" 2>/dev/null || true)" = "$heute" ]; then
+            echo "Heute schon gesendet."
+            exit 0
+          fi
+          echo "speichern=true" >> "$GITHUB_OUTPUT"
+
+          # Neues abholen (Einladungen, Gruppenänderungen, Schlüssel); Inhalte nicht ins Protokoll
+          sc receive -t 10 --ignore-attachments > /dev/null 2>&1 || echo "Hinweis: Abholen fehlgeschlagen ($?)"
+
+          gruppen=$(scj listGroups)
+          treffer=$(jq -c --arg n "$GRUPPE" '[.[] | select(.name == $n)] | sort_by(.isMember | not) | .[0] // empty' <<<"$gruppen")
+          if [ -n "$treffer" ] && [ "$(jq -r .isMember <<<"$treffer")" != true ]; then
+            echo "Einladung in die Gruppe „$GRUPPE“ annehmen"
+            sc updateGroup -g "$(jq -r .id <<<"$treffer")"
+            gruppen=$(scj listGroups)
+            treffer=$(jq -c --arg n "$GRUPPE" '[.[] | select(.name == $n)] | sort_by(.isMember | not) | .[0] // empty' <<<"$gruppen")
+          fi
+
+          if [ "$MODUS" = gruppen ]; then
+            echo "Gruppen dieses Kontos:"
+            jq -r '.[] | "  \(.name // "(ohne Namen)") – \(if .isMember then "Mitglied" else "eingeladen" end)"' <<<"$gruppen"
+            exit 0
+          fi
+          if [ -z "$treffer" ] || [ "$(jq -r .isMember <<<"$treffer")" != true ]; then
+            echo "::error::Nicht Mitglied der Gruppe „$GRUPPE“ – die Nummer zur Gruppe hinzufügen (tools/SIGNAL.md)"
+            exit 1
+          fi
+          gruppe=$(jq -r .id <<<"$treffer")
+
+          json=$(python3 tools/signal_wetter.py --json)
+          titel=$(jq -r .titel <<<"$json")
+          laenge=$(jq -r .titel_laenge <<<"$json")
+          nachricht="$titel"$'\n'"$(jq -r .text <<<"$json")"
+          echo "$nachricht"
+
+          if [ "$MODUS" = geplant ]; then
+            warten=$(( $(date -d 'today 19:00' +%s) - $(date +%s) ))
+            if [ "$warten" -gt 0 ]; then echo "Warte bis 19:00 ($warten s)"; sleep "$warten"; fi
+          fi
+          sc send -g "$gruppe" -m "$nachricht" --text-style "0:$laenge:BOLD" > /dev/null
+          echo "$heute" > "$STATE/wetter-gesendet"
+          echo "Gesendet $(date +%H:%M)."
+
+      - name: Signal-Zustand verschlüsseln
+        if: always() && steps.lauf.outputs.speichern == 'true'
+        run: |
+          set -euo pipefail
+          tar cz -C "$RUNNER_TEMP/signal" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SIGNAL_SCHLUESSEL -out signal-state.enc
+
+      - name: Signal-Zustand speichern
+        if: always() && steps.lauf.outputs.speichern == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: signal-state.enc
+          key: signal-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Wach halten
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/signal-wetter.yml/enable"
