@@ -11,6 +11,7 @@ Breite/Länge, wird WETTER_ORT über die Ortssuche von Open-Meteo nachgeschlagen
 Aufruf:
   python3 tools/signal_wetter.py               Text ausgeben (Überschrift in der ersten Zeile)
   python3 tools/signal_wetter.py --json        {"titel": …, "text": …, "titel_laenge": …} für den Versand
+  python3 tools/signal_wetter.py --bild morgen.png          dazu das Diagramm für morgen zeichnen (braucht Pillow)
   python3 tools/signal_wetter.py --jetzt 2026-12-14T19:00   so tun, als wäre es dieser Zeitpunkt (Ortszeit Berlin)
 Läuft täglich in .github/workflows/signal-wetter.yml, Einrichtung siehe tools/SIGNAL.md.
 """
@@ -21,7 +22,8 @@ TZ = ZoneInfo('Europe/Berlin')
 OM = 'https://api.open-meteo.com/v1/forecast'
 BS = 'https://api.brightsky.dev'
 HOUR = 3600000
-VARS = 'temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,snowfall_height,freezing_level_height'
+VARS = ('temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,snowfall_height,'
+        'freezing_level_height,sunshine_duration,wind_direction_10m')   # die letzten beiden nur für das Diagramm
 WD_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']   # Python: Montag = 0
 WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 NAN = float('nan')
@@ -88,7 +90,7 @@ def fsum(vals):
 # ---------- Daten ----------
 
 class Row:
-    __slots__ = ('t', 'temp', 'dew', 'mm', 'snow', 'cloud', 'wind', 'gust', 'snowH', 'frzH', 'code')
+    __slots__ = ('t', 'temp', 'dew', 'mm', 'snow', 'cloud', 'wind', 'gust', 'snowH', 'frzH', 'code', 'sun', 'wdir')
 
 
 def fetch(lat, lon, model):
@@ -121,6 +123,8 @@ def fetch(lat, lon, model):
         r.gust = num('wind_gusts_10m', i)
         r.snowH = num('snowfall_height', i)
         r.frzH = num('freezing_level_height', i)
+        r.sun = num('sunshine_duration', i) / 60   # Sekunden → Minuten
+        r.wdir = num('wind_direction_10m', i)
         rows.append(r)
     if len(rows) < 12:
         raise RuntimeError('keine Daten')
@@ -361,24 +365,59 @@ def place():
     return res[0]['latitude'], res[0]['longitude'], name
 
 
-def message(now):
+def rain_prob(lat, lon, t0, t1):
+    """Regenwahrscheinlichkeit je Stunde {t: %} wie in der App aus DWD MOSMIX (Bright Sky), sonst von Open-Meteo"""
+    iso = lambda ms: local(ms).isoformat()
+    try:
+        q = urllib.parse.urlencode({'lat': f'{lat:.4f}', 'lon': f'{lon:.4f}', 'date': iso(t0), 'last_date': iso(t1), 'tz': 'Europe/Berlin'})
+        out = {parse_iso(w['timestamp']): w['precipitation_probability'] for w in get_json(f'{BS}/weather?{q}', tries=2).get('weather') or []
+               if w.get('precipitation_probability') is not None}
+        if out:
+            return out
+    except Exception as e:
+        print(f'Regenwahrscheinlichkeit von Bright Sky nicht abrufbar: {e}', file=sys.stderr)
+    q = urllib.parse.urlencode({'latitude': f'{lat:.4f}', 'longitude': f'{lon:.4f}', 'hourly': 'precipitation_probability',
+                                'timezone': 'auto', 'timeformat': 'unixtime', 'forecast_days': 3})
+    h = get_json(f'{OM}?{q}')['hourly']
+    return {int(t) * 1000: p for t, p in zip(h['time'], h['precipitation_probability']) if p is not None}
+
+
+def message(now, bild=None):
+    """(Überschrift, Text, Bild oder None); bild = Pfad für das Diagramm, None = ohne"""
     lat, lon, name = place()
     try:
         rows, elev = fetch(lat, lon, 'dwd_icon_d2_native')
+        model = 'DWD ICON-D2'
     except Exception:
         rows, elev = fetch(lat, lon, 'icon_seamless')   # außerhalb des ICON-D2-Gebiets
+        model = 'DWD ICON'
     text = day_text(rows, now, True)
     if text is None:
         raise SystemExit('keine Vorhersagedaten')
     lines = [text] + winter(rows, elev, now)
     try:
-        alerts = get_json(f'{BS}/alerts?lat={lat:.4f}&lon={lon:.4f}&tz=Europe/Berlin').get('alerts') or []
+        alerts = get_json(f'{BS}/alerts?lat={lat:.4f}&lon={lon:.4f}&tz=Europe/Berlin', tries=2).get('alerts') or []
         lines += ['⚠ ' + w for w in warnings(alerts, add_days(day_start(now), 1))]
     except Exception as e:
         print(f'Warnungen nicht abrufbar: {e}', file=sys.stderr)
-    day = local(add_days(day_start(now), 1))
+    t0 = add_days(day_start(now), 1)
+    day = local(t0)
     title = f'Morgen, {WD_LONG[day.weekday()]}' + (f' – {name}' if name else '')
-    return title, '\n'.join(lines)
+    if bild:
+        # Ohne Bild trotzdem senden: Fehler beim Diagramm nur melden
+        try:
+            import signal_diagramm
+            try:
+                prob = rain_prob(lat, lon, t0, add_days(t0, 1))
+            except Exception as e:
+                print(f'Regenwahrscheinlichkeit nicht abrufbar: {e}', file=sys.stderr)
+                prob = {}
+            signal_diagramm.draw(rows, prob, t0, local, name or 'Morgen',
+                                 f'{WD_LONG[day.weekday()]}, {day.day}.{day.month}. · {model}', bild)
+        except Exception as e:
+            print(f'Diagramm nicht erstellt: {e!r}', file=sys.stderr)
+            bild = None
+    return title, '\n'.join(lines), bild
 
 
 def main():
@@ -386,13 +425,17 @@ def main():
     now = int(dt.datetime.now(TZ).timestamp() * 1000)
     if '--jetzt' in args:
         now = int(dt.datetime.fromisoformat(args[args.index('--jetzt') + 1]).replace(tzinfo=TZ).timestamp() * 1000)
-    title, text = message(now)
+    bild = args[args.index('--bild') + 1] if '--bild' in args else None
+    title, text, bild = message(now, bild)
     if '--json' in args:
         # Länge in UTF-16-Einheiten, wie Signal Textstile (fett) zählt
-        print(json.dumps({'titel': title, 'text': text, 'titel_laenge': len(title.encode('utf-16-le')) // 2}, ensure_ascii=False))
+        print(json.dumps({'titel': title, 'text': text, 'titel_laenge': len(title.encode('utf-16-le')) // 2, 'bild': bild},
+                         ensure_ascii=False))
     else:
         print(title)
         print(text)
+        if bild:
+            print(f'Diagramm: {bild}')
 
 
 if __name__ == '__main__':

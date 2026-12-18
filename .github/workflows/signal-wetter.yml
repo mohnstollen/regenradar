@@ -1,5 +1,6 @@
 # Wetter per Signal: jeden Abend um 19 Uhr die Vorhersage für morgen in die Signal-Gruppe „Wetter“.
-# Text wie die Abendmeldung der Android-App (tools/signal_wetter.py), gesendet mit signal-cli von einer eigenen Nummer.
+# Text wie die Abendmeldung der Android-App (tools/signal_wetter.py) mit Temperaturdiagramm (tools/signal_diagramm.py),
+# gesendet mit signal-cli von einer eigenen Nummer.
 # Einrichtung und Bedienung: tools/SIGNAL.md
 #
 # Die Signal-Schlüssel des Absenders liegen verschlüsselt (Secret SIGNAL_SCHLUESSEL) im Actions-Cache und werden nach
@@ -20,7 +21,7 @@ on:
         type: choice
         default: vorschau
         options:
-          - vorschau        # nur den Text ins Protokoll schreiben, nichts senden
+          - vorschau        # Text ins Protokoll, Diagramm als Download (Artifact), nichts senden
           - senden          # jetzt in die Gruppe senden (Test)
           - gruppen         # Einladungen annehmen und Gruppen auflisten
           - registrieren    # Schritt 1 der Einrichtung: Nummer bei Signal anmelden (braucht captcha)
@@ -64,6 +65,13 @@ jobs:
             tools
             wetter/icons
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pillow installieren (Diagramm)
+        run: pip install --quiet pillow
+
       - name: Planen
         id: plan
         run: |
@@ -85,7 +93,16 @@ jobs:
 
       - name: Vorschau
         if: env.MODUS == 'vorschau'
-        run: python3 tools/signal_wetter.py
+        run: python3 tools/signal_wetter.py --bild wetter-morgen.png
+
+      - name: Vorschau-Diagramm ablegen
+        if: env.MODUS == 'vorschau'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wetter-morgen
+          path: wetter-morgen.png
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: signal-cli installieren
         if: steps.plan.outputs.signal == 'true'
@@ -189,7 +206,8 @@ jobs:
           fi
           gruppe=$(jq -r .id <<<"$treffer")
 
-          json=$(python3 tools/signal_wetter.py --json)
+          # Diagramm als Anhang; misslingt es, geht der Text allein raus
+          json=$(python3 tools/signal_wetter.py --json --bild "$RUNNER_TEMP/wetter-morgen.png")
           titel=$(jq -r .titel <<<"$json")
           laenge=$(jq -r .titel_laenge <<<"$json")
           nachricht="$titel"$'\n'"$(jq -r .text <<<"$json")"
@@ -199,7 +217,10 @@ jobs:
             warten=$(( $(date -d 'today 19:00' +%s) - $(date +%s) ))
             if [ "$warten" -gt 0 ]; then echo "Warte bis 19:00 ($warten s)"; sleep "$warten"; fi
           fi
-          sc send -g "$gruppe" -m "$nachricht" --text-style "0:$laenge:BOLD" > /dev/null
+          bild=$(jq -r '.bild // empty' <<<"$json")
+          anhang=()
+          if [ -n "$bild" ]; then anhang=(-a "$bild"); else echo "Hinweis: ohne Diagramm"; fi
+          sc send -g "$gruppe" -m "$nachricht" --text-style "0:$laenge:BOLD" "${anhang[@]}" > /dev/null
           echo "$heute" > "$STATE/wetter-gesendet"
           echo "Gesendet $(date +%H:%M)."
 
