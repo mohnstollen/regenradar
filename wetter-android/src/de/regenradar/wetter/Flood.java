@@ -14,6 +14,7 @@ import java.util.Locale;
 final class Flood {
     private static final String API = "https://warnung.bund.de/api31";
     static final String EVENT = "HOCHWASSER";
+    private static final double RIVER_KM = 5;   // Warnung für einen Flussabschnitt gilt bis zu dieser Entfernung
 
     private Flood() { }
 
@@ -34,7 +35,7 @@ final class Flood {
         return out;
     }
 
-    /** Gültige Hochwasserwarnungen, deren Gebiet den Ort enthält. */
+    /** Gültige Hochwasserwarnungen, deren Gebiet den Ort betrifft (siehe covers). */
     static JSONArray alerts(String district, double lat, double lon) throws Exception {
         JSONArray out = new JSONArray();
         if (district == null) return out;
@@ -89,22 +90,57 @@ final class Flood {
             .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").trim();
     }
 
-    /** Liegt der Ort in einem der Gebiete? GeoJSON (Länge, Breite), Löcher über die gerade/ungerade-Regel. */
-    static boolean covers(JSONObject geo, double lat, double lon) throws JSONException {
-        JSONArray fs = geo.getJSONArray("features");
+    /**
+     * Betrifft eines der Gebiete den Ort? GeoJSON (Länge, Breite): Flächen enthalten ihn, Flussabschnitte (Linien) liegen
+     * höchstens RIVER_KM entfernt. Unbekannte oder fehlerhafte Formen gelten als Treffer – die Warnung betrifft ja den Kreis.
+     */
+    static boolean covers(JSONObject geo, double lat, double lon) {
+        JSONArray fs = geo.optJSONArray("features");
+        if (fs == null || fs.length() == 0) return true;
         for (int i = 0; i < fs.length(); i++) {
-            JSONObject g = fs.getJSONObject(i).optJSONObject("geometry");
-            if (g == null) continue;
-            JSONArray polys = g.getJSONArray("coordinates");
-            if ("Polygon".equals(g.optString("type"))) polys = new JSONArray().put(polys);
-            for (int k = 0; k < polys.length(); k++) {
-                boolean in = false;
-                JSONArray rings = polys.getJSONArray(k);
+            try {
+                if (hits(fs.getJSONObject(i).getJSONObject("geometry"), lat, lon)) return true;
+            } catch (JSONException e) { return true; }
+        }
+        return false;
+    }
+
+    private static boolean hits(JSONObject g, double lat, double lon) throws JSONException {
+        String type = g.getString("type");
+        if (type.equals("GeometryCollection")) {
+            JSONArray gs = g.getJSONArray("geometries");
+            for (int i = 0; i < gs.length(); i++) if (hits(gs.getJSONObject(i), lat, lon)) return true;
+            return gs.length() == 0;
+        }
+        JSONArray c = g.getJSONArray("coordinates");
+        if (type.equals("Polygon") || type.equals("LineString")) c = new JSONArray().put(c);
+        if (type.endsWith("Polygon")) {
+            for (int k = 0; k < c.length(); k++) {
+                boolean in = false;   // Löcher über die gerade/ungerade-Regel
+                JSONArray rings = c.getJSONArray(k);
                 for (int r = 0; r < rings.length(); r++) in ^= inside(rings.getJSONArray(r), lat, lon);
                 if (in) return true;
             }
+            return false;
         }
-        return false;
+        if (type.endsWith("LineString")) {
+            for (int k = 0; k < c.length(); k++) if (lineKm(c.getJSONArray(k), lat, lon) <= RIVER_KM) return true;
+            return false;
+        }
+        return true;
+    }
+
+    /** Abstand des Orts von einer Linie (km), auf wenige Kilometer genau genug eben gerechnet. */
+    private static double lineKm(JSONArray line, double lat, double lon) throws JSONException {
+        double ky = 111.2, kx = ky * Math.cos(Math.toRadians(lat)), best = Double.MAX_VALUE;
+        for (int i = 0; i < line.length(); i++) {
+            JSONArray p = line.getJSONArray(Math.max(0, i - 1)), q = line.getJSONArray(i);
+            double ax = (p.getDouble(0) - lon) * kx, ay = (p.getDouble(1) - lat) * ky;
+            double dx = (q.getDouble(0) - lon) * kx - ax, dy = (q.getDouble(1) - lat) * ky - ay, len = dx * dx + dy * dy;
+            double t = len > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+            best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+        }
+        return best;
     }
 
     private static boolean inside(JSONArray ring, double lat, double lon) throws JSONException {

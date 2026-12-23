@@ -55,7 +55,7 @@ eingebetteten Seiten wie Windy.
   (rot/violett) kommt zusätzlich eine Meldung, wenn die Warnung aufgehoben ist.
 - **Hochwasserwarnungen für den Ort** (`Flood`): Herausgeber sind die Länder, nicht der DWD. Quelle ist die Schnittstelle
   der Warn-App NINA (`warnung.bund.de/api31`): `dashboard/<Kreis>0000000.json`, je Warnung `lhp.…` dann `.geojson` (enthält
-  das Gebiet den Ort?) und `.json` (Text). Den Kreis liefert die Warnzelle aus Bright Sky `/alerts`. Gleicher Schalter und
+  die Fläche den Ort bzw. liegt der Flussabschnitt höchstens 5 km entfernt? Unbekannte Formen gelten als Treffer) und `.json` (Text). Den Kreis liefert die Warnzelle aus Bright Sky `/alerts`. Gleicher Schalter und
   gleiche Regeln wie bei DWD-Warnungen; ist die Quelle nicht erreichbar, gilt eine Warnung nicht als aufgehoben.
   Die Web-App bekommt dieselben Daten unter `https://appassets.androidplatform.net/hochwasser/<Kreis>?lat=…&lon=…`.
 - **Unwetter im Umkreis** (`StormAlert`): Warnungen der Stufen Unwetter und extremes Unwetter für Landkreise

@@ -1,6 +1,9 @@
-# Wetter-App (PWA) – Version 3.29.0
+# Wetter-App (PWA) – Version 3.29.1
 
 ## Neu in 3.29
+- 3.29.1: Hochwasserwarnungen für Flussabschnitte (manche Länder warnen nicht für Flächen, sondern für Flüsse) erscheinen für
+  Orte bis 5 km Entfernung. Eine unbekannte Gebietsform lässt nicht mehr alle Hochwasserwarnungen am Ort ausfallen; die
+  Warnung gilt dann für den ganzen Landkreis.
 - Android-App: Hochwasserwarnungen der Bundesländer (z. B. „Vorwarnung Hochwassergefahr“ des Wasserwirtschaftsamts). Der DWD
   gibt sie nicht heraus, deshalb fehlten sie bisher. Sie erscheinen im Abschnitt „Wetterwarnungen“, als Benachrichtigung
   (Schalter wie bei DWD-Warnungen, auch bei geschlossener App), in den Widgets mit Warnzeile und in der Tagesvorhersage.
