@@ -1,6 +1,8 @@
-# Wetter-App (PWA) – Version 3.29.1
+# Wetter-App (PWA) – Version 3.29.2
 
 ## Neu in 3.29
+- 3.29.2: Der Vollbild-Knopf der Karte war auf einem Android-Gerät nicht zu sehen. Er ist jetzt ein Bedienelement der Karte
+  selbst, wie + und −. Im Reiter „Wind“ bleibt der eigene Knopf unten links.
 - 3.29.1: Hochwasserwarnungen für Flussabschnitte (manche Länder warnen nicht für Flächen, sondern für Flüsse) erscheinen für
   Orte bis 5 km Entfernung. Eine unbekannte Gebietsform lässt nicht mehr alle Hochwasserwarnungen am Ort ausfallen; die
   Warnung gilt dann für den ganzen Landkreis.

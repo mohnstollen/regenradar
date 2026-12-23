@@ -283,9 +283,10 @@ body.sharing .sharebtn, body.sharing .mapfull, body.sharing .leaflet-control-zoo
 body.sharing .topbar { visibility: hidden; }
 /* Karte im Vollbild */
 .mapwrap { position: relative; }
-.mapfull { position: absolute; top: 10px; right: 10px; z-index: 1000; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; cursor: pointer;
+.mapfull { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; cursor: pointer;
   background: #fff; color: #1c2733; border: 2px solid rgba(0,0,0,.2); border-radius: 6px; background-clip: padding-box; }
-.windy:not([hidden]) ~ .mapfull { top: auto; bottom: 10px; right: auto; left: 10px; }   /* Windy hat oben rechts eigene Knöpfe */
+#btnMapFull { position: absolute; bottom: 10px; left: 10px; z-index: 1000; }   /* nur für Windy, das oben rechts eigene Knöpfe hat */
+.windy[hidden] ~ #btnMapFull { display: none; }
 body.map-open { overflow: hidden; }
 body.map-open .topbar { display: none; }   /* .content ist ein eigener Stapelkontext – die Leiste läge sonst über der Karte */
 .mapcard.full { position: fixed; inset: 0; z-index: 3000; margin: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--card);
