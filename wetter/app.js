@@ -12,7 +12,7 @@
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.29.1';
+const APP_VERSION = '3.29.2';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
@@ -2304,16 +2304,26 @@ function setMapFull(on) {
   const card = mapCard();
   if (card.classList.contains('full') === on) return;
   card.classList.toggle('full', on); document.body.classList.toggle('map-open', on);
-  const b = $('#btnMapFull'); b.innerHTML = I(on ? 'collapse' : 'expand');
-  b.title = b.ariaLabel = on ? 'Vollbild beenden' : 'Karte im Vollbild';
+  document.querySelectorAll('.mapfull').forEach(b => { b.innerHTML = I(on ? 'collapse' : 'expand'); b.title = b.ariaLabel = on ? 'Vollbild beenden' : 'Karte im Vollbild'; });
   if (on) history.pushState({ mapFull: 1 }, '');
   else if (history.state && history.state.mapFull) history.back();
   setTimeout(() => map && map.invalidateSize(), 60);
 }
 window.appBack = () => { if (!mapCard().classList.contains('full')) return false; setMapFull(false); return true; };   // Android-Zurück-Taste
 function initMapFull() {
-  $('#btnMapFull').innerHTML = I('expand');
-  $('#btnMapFull').onclick = () => setMapFull(!mapCard().classList.contains('full'));
+  // Der Knopf ist ein Bedienelement der Karte wie + und −: Als eigene Ebene über der Karte zeichnete ihn eine Android-WebView
+  // nicht. #btnMapFull gibt es nur noch für Windy (eingebettete Seite ohne Leaflet).
+  const wire = (b) => { b.innerHTML = I('expand'); b.onclick = (e) => { e.stopPropagation(); setMapFull(!mapCard().classList.contains('full')); }; };   // sonst gilt der Klick auch der Karte
+  wire($('#btnMapFull'));
+  if (map) {
+    const ctl = L.control({ position: 'topright' });
+    ctl.onAdd = () => {
+      const b = L.DomUtil.create('button', 'leaflet-control mapfull');
+      b.type = 'button'; b.title = b.ariaLabel = 'Karte im Vollbild'; L.DomEvent.disableClickPropagation(b); wire(b);
+      return b;
+    };
+    ctl.addTo(map);
+  }
   window.addEventListener('popstate', () => { if (!(history.state && history.state.mapFull)) setMapFull(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && window.appBack()) e.preventDefault(); });
 }
