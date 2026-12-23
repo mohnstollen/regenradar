@@ -12,7 +12,7 @@
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.29.0';
+const APP_VERSION = '3.29.1';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
