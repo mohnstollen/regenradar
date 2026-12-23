@@ -177,6 +177,8 @@
         Modelle ICON und ECMWF über <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).
         Pollen: <a href="https://www.dwd.de/pollenflug" target="_blank" rel="noopener">DWD Pollenflug-Gefahrenindex</a>
         (außerhalb Deutschlands: Open-Meteo / CAMS).
+        Hochwasserwarnungen: Hochwasserzentralen der Länder über das <a href="https://www.hochwasserzentralen.de/" target="_blank" rel="noopener">Länderübergreifende
+        Hochwasserportal</a> und <a href="https://warnung.bund.de/" target="_blank" rel="noopener">NINA (BBK)</a>, nur in der Android-App.
         Warnungen im Ausland: nationale Wetterdienste über <a href="https://www.meteoalarm.org/" target="_blank" rel="noopener">EUMETNET-MeteoAlarm</a>
         (nur in der Android-App; Verzögerungen gegenüber meteoalarm.org möglich). Warngebiete: MeteoAlarm,
         © EuroGeographics für die Verwaltungsgrenzen (Eurostat GISCO), Gemeinden → ORP: ČSÚ.
@@ -331,7 +333,7 @@
         </label>
         <p class="small muted">Nur Regen, der Dich laut Vorhersage erreicht – mit Richtung und Ankunftszeit, aktualisiert bei 30 und 10 Minuten. Mäßig ab 2,5 mm/h, stark ab 10 mm/h.</p>
       </div>
-      <label class="check"><input type="checkbox" data-key="warnNotify"> Bei neuen DWD-Warnungen für meinen Ort</label>
+      <label class="check"><input type="checkbox" data-key="warnNotify"> Bei neuen amtlichen Warnungen für meinen Ort (DWD<span class="native-only" hidden>, Hochwasser</span>)</label>
       <label class="check native-only" hidden><input type="checkbox" data-key="stormNotify"> Bei Unwettern (rot/violett) im Umkreis, mit Meldung der Aufhebung</label>
       <div class="subopts" data-show="stormNotify" hidden>
         <label>Unwetter im Umkreis von
@@ -357,7 +359,7 @@
       </div>
       <div class="subopts" data-show="dailyEve dailyMorn frostNotify" hidden>
         <label>Vorhersage für <select data-key="dailyPlace"></select></label>
-        <p class="small muted" data-show="dailyEve dailyMorn">Text aus DWD ICON-D2 mit Winterhinweisen und DWD-Warnungen für den Tag. Um 20 Uhr liegt der Modelllauf vom
+        <p class="small muted" data-show="dailyEve dailyMorn">Text aus DWD ICON-D2 mit Winterhinweisen, DWD- und Hochwasserwarnungen für den Tag. Um 20 Uhr liegt der Modelllauf vom
           Nachmittag sicher vor; neuere Läufe kommen erst gegen 21:30 (Winter) bzw. 22:30 Uhr (Sommer).</p>
         <p class="small daily-status"></p>
         <div class="row">

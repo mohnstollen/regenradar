@@ -37,7 +37,7 @@ Android-WebViews kennen keine Web-Benachrichtigungen. `app.js` erkennt die App d
 (`prompt('wetterapp:[…]')`). Die App nimmt diese Aufrufe nur von der eigenen Herkunft an, nicht aus
 eingebetteten Seiten wie Windy.
 
-- Kanäle „Regen in Kürze“ und „DWD-Warnungen“, beide einzeln in den Android-Einstellungen abschaltbar
+- Kanäle „Regen in Kürze“ und „Amtliche Warnungen“, beide einzeln in den Android-Einstellungen abschaltbar
 - Ab Android 13 fragt die App beim Einschalten in den Einstellungen nach der Berechtigung
 - **Auch bei geschlossener App:** `CheckService` prüft etwa alle 15 Minuten am zuletzt angezeigten Ort.
   Den genauen Zeitpunkt legt Android fest, im Energiesparmodus kann es später werden.
@@ -53,6 +53,11 @@ eingebetteten Seiten wie Windy.
     Meldung. Beginnt es zu regnen, ebenfalls.
 - **DWD-Warnungen für den Ort** (Bright Sky `/alerts`): alle Stufen, jede Warnung einmal. Bei Unwettern
   (rot/violett) kommt zusätzlich eine Meldung, wenn die Warnung aufgehoben ist.
+- **Hochwasserwarnungen für den Ort** (`Flood`): Herausgeber sind die Länder, nicht der DWD. Quelle ist die Schnittstelle
+  der Warn-App NINA (`warnung.bund.de/api31`): `dashboard/<Kreis>0000000.json`, je Warnung `lhp.…` dann `.geojson` (enthält
+  das Gebiet den Ort?) und `.json` (Text). Den Kreis liefert die Warnzelle aus Bright Sky `/alerts`. Gleicher Schalter und
+  gleiche Regeln wie bei DWD-Warnungen; ist die Quelle nicht erreichbar, gilt eine Warnung nicht als aufgehoben.
+  Die Web-App bekommt dieselben Daten unter `https://appassets.androidplatform.net/hochwasser/<Kreis>?lat=…&lon=…`.
 - **Unwetter im Umkreis** (`StormAlert`): Warnungen der Stufen Unwetter und extremes Unwetter für Landkreise
   im Umkreis von 25–100 km aus dem DWD-Geodienst (WFS `dwd:Warnungen_Landkreise`), mit Entfernung und Richtung,
   z. B. „Landkreis Forchheim, 15 km nördlich, bis 20:00 Uhr“. Ist die Warnung nicht mehr aktiv, wird dieselbe
@@ -65,7 +70,7 @@ eingebetteten Seiten wie Windy.
 - **Tagesvorhersage** (`DailyForecast`, `DailyAlarm`):
   - Abends für morgen und/oder morgens für heute zur gewählten Uhrzeit (Standard 20:00 bzw. 6:30 Uhr).
   - Inhalt: Textprognose aus DWD ICON-D2 (Open-Meteo, außerhalb des ICON-D2-Gebiets ICON kombiniert) mit
-    Winterhinweisen und den DWD-Warnungen für den Tag.
+    Winterhinweisen und den DWD- und Hochwasserwarnungen für den Tag.
   - Der Text entsteht wie `buildDayText()`/`buildWinter()` in `app.js`. Ändert sich dort etwas, muss es hier
     nachgezogen werden. Ein Vergleichstest mit Zufallsdaten muss Wort für Wort gleiche Texte liefern.
   - Ort: der zuletzt per GPS ermittelte Standort („Mein Standort“), ohne Hintergrund-Standortberechtigung, oder ein Favorit.
@@ -90,7 +95,7 @@ Auf dem Startbildschirm gibt es sechs Widgets (lange auf den Startbildschirm tip
   - Hinweis aus dem DWD-Radar für die nächsten 2 Stunden
   - fünf Vorhersagezeitpunkte im 2-Stunden-Abstand, mit Regenwahrscheinlichkeit
 - **Wetter mit Warnungen und 5 Tagen (4×3):** wie 4×2, dazu
-  - die wichtigste aktuelle DWD-Warnung in ihrer Warnfarbe (mit Anzahl weiterer Warnungen)
+  - die wichtigste aktuelle Warnung (DWD, Hochwasser) in ihrer Warnfarbe (mit Anzahl weiterer Warnungen)
   - die nächsten 5 Tage mit Symbol, Höchst-/Tiefstwert und Niederschlag (Tageswerte wie in der 10-Tage-Übersicht)
   - Mit Warnung braucht es etwa 240 dp Höhe. Wird es auf einem Startbildschirm unten knapp, das Widget auf 4×4 ziehen.
 
@@ -100,7 +105,7 @@ Auf dem Startbildschirm gibt es sechs Widgets (lange auf den Startbildschirm tip
   Regenwahrscheinlichkeit (aus DWD MOSMIX, wie in der App)
 
 - **Wetter mit Temperaturverlauf (4×3):** oben aktuelle Temperatur, Beschreibung, Ort, Höchst-/Tiefstwert und die
-  wichtigste DWD-Warnung, darunter der Temperaturverlauf mit Sonne, Regenwahrscheinlichkeit und Wind (km/h im Mittel,
+  wichtigste Warnung (DWD, Hochwasser), darunter der Temperaturverlauf mit Sonne, Regenwahrscheinlichkeit und Wind (km/h im Mittel,
   Pfeil in Zugrichtung)
 
 Bei allen drei Diagramm-Widgets ist der Zeitraum wählbar: 12, 24 oder 48 Stunden. Die Auswahl erscheint beim Hinzufügen

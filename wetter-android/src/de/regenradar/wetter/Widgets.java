@@ -48,6 +48,7 @@ final class Widgets {
         WARN.put("severe", new int[] { R.drawable.warn_severe, 0xFF5F0E0E });
         WARN.put("extreme", new int[] { R.drawable.warn_extreme, 0xFF3B0A47 });
         WARN.put("heat", new int[] { R.drawable.warn_heat, 0xFF5C1F00 });
+        WARN.put("flood", new int[] { R.drawable.warn_flood, 0xFF0B3A66 });   // Hochwasser-Vorwarnung (ohne Stufe)
     }
 
     private static final Map<String, String> ICON_TXT = new HashMap<>(), COND = new HashMap<>();
@@ -213,7 +214,7 @@ final class Widgets {
             d.put("days", days);
         } catch (Exception ignored) { }
         if (n.warn) {
-            try { d.put("warn", topWarning(BrightSky.alerts(lat, lon))); } catch (Exception ignored) { }
+            try { d.put("warn", topWarning(Flood.withDwd(lat, lon))); } catch (Exception ignored) { }
         }
         if (n.hours > 0) {
             int mh = n.hours;
@@ -277,7 +278,7 @@ final class Widgets {
         String head = top.isNull("headline_de") ? top.optString("event_de", "Warnung") : top.optString("headline_de");
         boolean heat = (top.optString("event_de") + " " + head).toUpperCase(Locale.GERMANY).contains("HITZE");
         return new JSONObject().put("text", head + (list.length() > 1 ? " (+" + (list.length() - 1) + ")" : ""))
-            .put("sev", heat ? "heat" : WARN.containsKey(top.optString("severity")) ? top.optString("severity") : "minor");
+            .put("sev", heat ? "heat" : top.optBoolean("flood") && !top.optBoolean("rated") ? "flood" : WARN.containsKey(top.optString("severity")) ? top.optString("severity") : "minor");
     }
 
     /**

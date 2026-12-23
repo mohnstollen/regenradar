@@ -15,7 +15,7 @@ import java.util.Iterator;
 
 /**
  * Hintergrundprüfung (etwa alle 15 min, Android legt den genauen Zeitpunkt fest):
- * Regen im Anmarsch, DWD-Warnungen am Ort und Unwetter im Umkreis für Benachrichtigungen, dazu die Daten der Widgets.
+ * Regen im Anmarsch, DWD- und Hochwasserwarnungen am Ort und Unwetter im Umkreis für Benachrichtigungen, dazu die Daten der Widgets.
  * Ist Regen im Anmarsch, wird nach etwa 5 min erneut geprüft (für die Meldungen bei 30 und 10 min).
  */
 public class CheckService extends JobService {
@@ -91,7 +91,13 @@ public class CheckService extends JobService {
     }
 
     private static void checkWarnings(Context c, double lat, double lon) throws Exception {
-        JSONArray list = BrightSky.alerts(lat, lon);
+        JSONObject dwd = BrightSky.alertsWithPlace(lat, lon);
+        JSONArray list = dwd.getJSONArray("alerts");
+        boolean floodOk = true;
+        try {
+            JSONArray flood = Flood.alerts(Flood.district(dwd), lat, lon);
+            for (int i = 0; i < flood.length(); i++) list.put(flood.get(i));
+        } catch (Exception e) { floodOk = false; }
         SharedPreferences p = Notifier.prefs(c);
         JSONObject severeBefore;
         try { severeBefore = new JSONObject(p.getString("localSevere", "{}")); } catch (Exception e) { severeBefore = new JSONObject(); }
@@ -102,7 +108,8 @@ public class CheckService extends JobService {
             if (id.isEmpty()) continue;
             String head = a.optString("headline_de", "");
             if (head.isEmpty() || head.equals("null")) head = a.optString("event_de", "Warnung");
-            Notifier.show(c, "warn-" + id, "DWD-Warnung: " + head, a.optString("description_de", ""));
+            boolean flood = a.optBoolean("flood");
+            Notifier.show(c, "warn-" + id, flood ? head + (a.optString("sender").isEmpty() ? "" : " (" + a.optString("sender") + ")") : "DWD-Warnung: " + head, a.optString("description_de", ""));
             String sev = a.optString("severity");
             if (sev.equals("severe") || sev.equals("extreme"))
                 severe.put(a.optString("event_de", head), new JSONObject().put("tag", "warn-" + id).put("head", head));
@@ -111,7 +118,9 @@ public class CheckService extends JobService {
             String ev = it.next();
             if (severe.has(ev)) continue;
             JSONObject old = severeBefore.getJSONObject(ev);
-            Notifier.post(c, old.optString("tag"), "Aufgehoben: " + old.optString("head"), "Die Unwetterwarnung für Deinen Ort ist nicht mehr aktiv.", true);
+            boolean flood = ev.equals(Flood.EVENT);
+            if (flood && !floodOk) { severe.put(ev, old); continue; }   // nicht abrufbar ist nicht aufgehoben
+            Notifier.post(c, old.optString("tag"), "Aufgehoben: " + old.optString("head"), "Die " + (flood ? "Hochwasserwarnung" : "Unwetterwarnung") + " für Deinen Ort ist nicht mehr aktiv.", true);
         }
         p.edit().putString("localSevere", severe.toString()).apply();
     }

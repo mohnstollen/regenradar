@@ -302,6 +302,7 @@ public class MainActivity extends Activity {
         String path = u.getPath();
         if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
         if (path.contains("..")) return notFound();
+        if (path.startsWith(FLOOD_PATH)) return flood(path.substring(FLOOD_PATH.length()), u);
         if (path.startsWith(MA_PATH)) return meteoAlarm(path.substring(MA_PATH.length()));
         try {
             InputStream in = getAssets().open("www" + path);
@@ -340,6 +341,21 @@ public class MainActivity extends Activity {
             return new WebResourceResponse("text/plain", "utf-8", 504, "Gateway Timeout", headers, null);
         } finally {
             if (con != null) con.disconnect();
+        }
+    }
+
+    // Hochwasserwarnungen, ebenfalls ohne CORS: /hochwasser/<Kreisschlüssel>?lat=…&lon=…, aufbereitet von Flood
+    private static final String FLOOD_PATH = "/hochwasser/";
+
+    private static WebResourceResponse flood(String district, Uri u) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        if (!district.matches("\\d{5}")) return notFound();
+        try {
+            String json = Flood.alerts(district, Double.parseDouble(u.getQueryParameter("lat")), Double.parseDouble(u.getQueryParameter("lon"))).toString();
+            return new WebResourceResponse("application/json", "utf-8", 200, "OK", headers, new ByteArrayInputStream(json.getBytes("UTF-8")));
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", headers, null);
         }
     }
 

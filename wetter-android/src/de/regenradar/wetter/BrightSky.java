@@ -44,9 +44,10 @@ final class BrightSky {
         return a != null ? a : new JSONArray();
     }
 
-    static JSONArray alerts(double lat, double lon) throws Exception {
-        JSONArray a = getJSON(String.format(Locale.ROOT, "%s/alerts?lat=%.4f&lon=%.4f&tz=Europe/Berlin", BS, lat, lon)).optJSONArray("alerts");
-        return a != null ? a : new JSONArray();
+    /** DWD-Warnungen am Ort (alerts, nie null) mit Angaben zur Gemeinde (location). */
+    static JSONObject alertsWithPlace(double lat, double lon) throws Exception {
+        JSONObject d = getJSON(String.format(Locale.ROOT, "%s/alerts?lat=%.4f&lon=%.4f&tz=Europe/Berlin", BS, lat, lon));
+        return d.optJSONArray("alerts") != null ? d : d.put("alerts", new JSONArray());
     }
 
     /** Radarbilder (5-min-Schritte, 1-km-Gitter in DWD-Projektion) mit Standort im Gitter; v ≥ 2500 = keine Daten. */
@@ -166,7 +167,9 @@ final class BrightSky {
         return f.parse(s).getTime();
     }
 
-    static JSONObject getJSON(String url) throws Exception {
+    static JSONObject getJSON(String url) throws Exception { return new JSONObject(getText(url)); }
+
+    static String getText(String url) throws Exception {
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         con.setConnectTimeout(15000);
         con.setReadTimeout(30000);
@@ -177,7 +180,7 @@ final class BrightSky {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
             for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
-            return new JSONObject(out.toString("UTF-8"));
+            return out.toString("UTF-8");
         } finally {
             con.disconnect();
         }

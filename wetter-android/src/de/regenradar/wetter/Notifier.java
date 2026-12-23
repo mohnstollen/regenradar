@@ -37,8 +37,8 @@ final class Notifier {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationChannel rain = new NotificationChannel(CH_RAIN, "Regen in Kürze", NotificationManager.IMPORTANCE_HIGH);
         rain.setDescription("Hinweis, wenn laut DWD-Radarvorhersage Regen naht");
-        NotificationChannel warn = new NotificationChannel(CH_WARN, "DWD-Warnungen", NotificationManager.IMPORTANCE_HIGH);
-        warn.setDescription("Neue amtliche Warnungen des Deutschen Wetterdienstes");
+        NotificationChannel warn = new NotificationChannel(CH_WARN, "Amtliche Warnungen", NotificationManager.IMPORTANCE_HIGH);
+        warn.setDescription("Neue Warnungen des Deutschen Wetterdienstes und Hochwasserwarnungen der Länder");
         NotificationChannel daily = new NotificationChannel(CH_DAILY, "Tagesvorhersage", NotificationManager.IMPORTANCE_DEFAULT);
         daily.setDescription("Vorhersage am Abend für morgen bzw. am Morgen für heute");
         nm.createNotificationChannel(rain);
