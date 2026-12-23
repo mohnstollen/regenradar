@@ -1,6 +1,6 @@
 /* Wetter-App (PWA) – Version 3.4
  * Startseite:  Abschnitte ein-/ausblenden und sortieren (Assistent beim Erststart bzw. nach Update, Einstellungen)
- * Warnungen:   Bright Sky /alerts (DWD), im Ausland MeteoAlarm – nur sichtbar, wenn es Warnungen gibt
+ * Warnungen:   Bright Sky /alerts (DWD), Hochwasser (Länder, über NINA), im Ausland MeteoAlarm – nur sichtbar, wenn es Warnungen gibt
  * Aktuell:     Bright Sky /current_weather – nächste oder gewählte DWD-Station
  * Nowcast:     Bright Sky /radar (DWD RV inkl. 2-h-Vorhersage) – Regenhinweis + 5-Minuten-Diagramm
  * Text:        Tagesprognose in Worten + Winterhinweise (Schneefallgrenze, Glätte) aus DWD ICON-D2
@@ -12,7 +12,7 @@
  * Pollen:      DWD Pollenflug-Gefahrenindex, außerhalb DE Open-Meteo/CAMS
  */
 'use strict';
-const APP_VERSION = '3.28.1';
+const APP_VERSION = '3.29.0';
 const WIZARD_VERSION = '3.11';
 
 // ---------- Endpunkte ----------
@@ -34,7 +34,7 @@ const LS = 'wetterapp.settings.v3', LS_RAIN = 'wetterapp.rainNotified', LS_WARN 
 
 // ---------- Abschnitte der Startseite ----------
 const SECTIONS = [
-  { id: 'warnings', name: 'Wetterwarnungen', sub: 'nur sichtbar bei Warnungen – DWD, im Ausland MeteoAlarm', icon: 'warn' },
+  { id: 'warnings', name: 'Wetterwarnungen', sub: 'nur sichtbar bei Warnungen – DWD, Hochwasser, im Ausland MeteoAlarm', icon: 'warn' },
   { id: 'now', name: 'Aktuelle Werte', sub: 'Station, Sonne, Mond, Luftqualität', icon: 'thermo' },
   { id: 'nowcast', name: 'Regen in 2 Stunden', sub: '5-Minuten-Vorhersage aus dem DWD-Radar', icon: 'bars' },
   { id: 'daytext', name: 'Textprognose', sub: 'Tagesvorhersage in Worten, im Winter Glätte', icon: 'text' },
@@ -1358,26 +1358,27 @@ function renderWinter(items) {
 const sevRank = (s) => ({ minor: 1, moderate: 2, severe: 3, extreme: 4 }[s] || 0);
 async function loadWarnings(lat, lon) {
   // Deutschland: DWD über Bright Sky; im Ausland die amtlichen Warnungen des Landes über MeteoAlarm
-  const [dwd, ma] = await Promise.allSettled([
-    getJSON(`${BS}/alerts?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`),
-    loadMeteoAlarm(lat, lon)
-  ]);
+  // Hochwasser: Warnungen der Bundesländer, nicht vom DWD (nur Android-App)
+  const dwdP = getJSON(`${BS}/alerts?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`);
+  const [dwd, ma, fl] = await Promise.allSettled([dwdP, loadMeteoAlarm(lat, lon), dwdP.then(d => loadFlood(d.location, lat, lon), () => [])]);
+  if (fl.status === 'rejected') console.warn('Hochwasser:', fl.reason?.message || fl.reason);
   if (ma.status === 'rejected') console.warn('MeteoAlarm:', ma.reason?.message || ma.reason);
   if (dwd.status === 'rejected' && ma.status === 'rejected') throw dwd.reason;
   const d = dwd.status === 'fulfilled' ? dwd.value : {};
   const place = d.location?.name ? ` für ${d.location.name}` : '';
   const list = [
     ...(d.alerts || []).map(a => ({ ...a, src: 'DWD', where: place })),
+    ...(fl.status === 'fulfilled' ? fl.value : []),
     ...(ma.status === 'fulfilled' ? ma.value : [])
-  ].sort((a, b) => sevRank(b.severity) - sevRank(a.severity) || new Date(a.onset) - new Date(b.onset));
+  ].sort((a, b) => sevRank(b.severity) - sevRank(a.severity) || !!b.flood - !!a.flood || new Date(a.onset) - new Date(b.onset));
   const box = $('#warnings'); box.innerHTML = '';
   if (!list.length) return;
   const dt = (s) => s ? new Date(s).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
   for (const a of list) {
     const heat = /HITZE/i.test(`${a.event_de} ${a.headline_de}`);
     const el = document.createElement('div');
-    el.className = `warn ${heat ? 'heat' : (a.severity || 'minor')}`;
-    el.innerHTML = `<div class="w-title">${I(heat ? 'thermo' : 'warn')}${esc(a.headline_de || a.event_de)}</div>`
+    el.className = `warn ${heat ? 'heat' : a.flood && !a.rated ? 'flood' : (a.severity || 'minor')}`;
+    el.innerHTML = `<div class="w-title">${I(heat ? 'thermo' : a.flood ? 'drop' : 'warn')}${esc(a.headline_de || a.event_de)}</div>`
       + `<div class="w-time">${esc(dt(a.onset))}${a.expires ? ' – ' + esc(dt(a.expires)) : ''}${esc(a.where || '')} · antippen für Details</div>`
       + `<div class="w-det">${esc(a.description_de)}${a.instruction_de ? '\n\n' + esc(a.instruction_de) : ''}`
       + `${a.credit ? `<div class="w-src">${esc(a.credit)}${a.web ? ` · <a href="${esc(a.web)}" target="_blank" rel="noopener">Quelle</a>` : ''}</div>` : ''}</div>`;
@@ -1388,11 +1389,28 @@ async function loadWarnings(lat, lon) {
     let seen; try { seen = JSON.parse(localStorage.getItem(LS_WARN) || '[]'); } catch { seen = []; }
     for (const a of list) {
       const id = a.alert_id || a.id; if (!id || seen.includes(id)) continue;
-      const title = a.src === 'DWD' ? `DWD-Warnung: ${a.headline_de || a.event_de}` : `${a.headline_de} (${a.sender})`;
+      const title = a.src === 'DWD' ? `DWD-Warnung: ${a.headline_de || a.event_de}` : a.sender ? `${a.headline_de} (${a.sender})` : a.headline_de;
       if (await notify(title, a.description_de || '', `warn-${id}`, 'warn')) seen.push(id);
     }
     localStorage.setItem(LS_WARN, JSON.stringify(seen.slice(-50)));
   }
+}
+
+// ---------- Hochwasserwarnungen der Bundesländer ----------
+// Herausgeber sind die Länder (Länderübergreifendes Hochwasserportal), nicht der DWD. Die Schnittstelle der Warn-App NINA
+// erlaubt keinen Abruf aus dem Browser (CORS); die Android-App holt und filtert sie (Flood.java) unter ./hochwasser/<kreis>.
+async function loadFlood(place, lat, lon) {
+  const cell = String(place?.warn_cell_id ?? '');   // Warnzelle 809572132 → Kreisschlüssel 09572
+  if (!NATIVE || !/^\d{9}$/.test(cell)) return [];
+  let timer;
+  const list = await Promise.race([   // die übrigen Warnungen nicht lange aufhalten
+    getJSON(`./hochwasser/${cell.slice(1, 6)}?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`),
+    new Promise((_, no) => { timer = setTimeout(() => no(new Error('Zeitüberschreitung')), 10000); })
+  ]).finally(() => clearTimeout(timer));
+  return list.map(a => ({
+    ...a, src: 'LHP', where: a.area ? ` · ${a.area}` : '', web: /^https?:\/\//.test(a.web || '') ? a.web : '',
+    credit: `${a.sender || 'Hochwasserzentrale'} über Hochwasserportal der Länder (LHP) und NINA (BBK)`
+  }));
 }
 
 // ---------- Warnungen im Ausland (MeteoAlarm) ----------

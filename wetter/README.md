@@ -1,4 +1,13 @@
-# Wetter-App (PWA) – Version 3.28.1
+# Wetter-App (PWA) – Version 3.29.0
+
+## Neu in 3.29
+- Android-App: Hochwasserwarnungen der Bundesländer (z. B. „Vorwarnung Hochwassergefahr“ des Wasserwirtschaftsamts). Der DWD
+  gibt sie nicht heraus, deshalb fehlten sie bisher. Sie erscheinen im Abschnitt „Wetterwarnungen“, als Benachrichtigung
+  (Schalter wie bei DWD-Warnungen, auch bei geschlossener App), in den Widgets mit Warnzeile und in der Tagesvorhersage.
+- Gezeigt werden nur Warnungen, deren Gebiet den Ort enthält. Vorwarnungen haben keine Stufe und erscheinen blau, Warnungen
+  in der Farbe ihrer Stufe.
+- Quelle: Länderübergreifendes Hochwasserportal über die Schnittstelle der Warn-App NINA (BBK). Sie erlaubt keinen Abruf aus
+  dem Browser, in der Web-Version fehlen die Hochwasserwarnungen daher. Auch die Warnkarte zeigt weiterhin nur DWD-Warnungen.
 
 ## Neu in 3.28
 - 3.28.1: Schnee-Suche mit Höhengrenze – standardmäßig nur Orte ab 600 m, umstellbar auf alle Höhen, ab 400, 800 oder

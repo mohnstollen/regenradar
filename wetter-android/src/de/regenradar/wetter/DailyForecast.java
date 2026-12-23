@@ -73,7 +73,7 @@ final class DailyForecast {
         StringBuilder body = new StringBuilder(out[0]);
         for (String w : winter(d.rows, d.elevation, now)) body.append('\n').append(w);
         try {
-            for (String w : warnings(BrightSky.alerts(lat, lon), addDays(dayStart(now), evening ? 1 : 0))) body.append("\n⚠ ").append(w);
+            for (String w : warnings(Flood.withDwd(lat, lon), addDays(dayStart(now), evening ? 1 : 0))) body.append("\n⚠ ").append(w);
         } catch (Exception ignored) { }
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(addDays(dayStart(now), evening ? 1 : 0));
@@ -360,7 +360,7 @@ final class DailyForecast {
 
     private static long round100(double v) { return Math.max(0, Math.round(v / 100) * 100); }
 
-    // ---------- DWD-Warnungen für den Tag ----------
+    // ---------- Warnungen (DWD, Hochwasser) für den Tag ----------
 
     /** Warnungen, die am Tag ab dayStart gelten, wichtigste zuerst: „Überschrift (Mi 10:00 – Do 06:00 Uhr)“. */
     static List<String> warnings(JSONArray alerts, long day) {

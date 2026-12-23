@@ -223,6 +223,7 @@ a { color: var(--primary); }
 .warn.moderate { background: #ffe0b2; border-color: #fb8c00; color: #5a3000; }
 .warn.severe   { background: #ffcdd2; border-color: #e53935; color: #5f0e0e; }
 .warn.extreme  { background: #e1bee7; border-color: #8e24aa; color: #3b0a47; }
+.warn.flood    { background: #d0ebff; border-color: #1c7ed6; color: #0b3a66; }
 .warn.heat     { background: #ffe3d3; border-color: #d9480f; color: #5c1f00; }
 
 /* Karte */
