@@ -20,7 +20,7 @@ dem Modellgitter (unstructured grid) bereit; die Zellmitten stehen in CLAT/CLON.
 Aufruf: python3 tools/schneekarte.py <Ausgabeordner>      braucht: eccodes numpy pillow scipy
 Läuft regelmäßig in .github/workflows/schneekarte.yml und landet auf dem Branch „schneekarte“.
 """
-import datetime as dt, json, math, os, sys, urllib.request
+import datetime as dt, http.client, json, math, os, sys, time, urllib.error, urllib.request
 
 import eccodes
 import numpy as np
@@ -48,10 +48,25 @@ def url(model, var, run, step=0):
     return f"{DWD}/{MODELS[model]['name']}/p/{var}/r/{run:%Y-%m-%dT%H}%3A00/s/PT{step:03d}H00M.grib2"
 
 
+def fetch(u, method='GET', timeout=60, tries=4):
+    """Datei laden; bei Verbindungsabbruch, Zeitüberschreitung oder Serverfehler (5xx, 429) nach 5, 10, 20 s erneut versuchen"""
+    for k in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, method=method), timeout=timeout) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429:
+                raise   # z. B. 404: Datei gibt es (noch) nicht
+            if k == tries - 1:
+                raise
+            print(f'Versuch {k + 1} von {tries} fehlgeschlagen ({e!r}): {u}', file=sys.stderr)
+            time.sleep(5 * 2 ** k)
+
+
 def exists(u):
     try:
-        with urllib.request.urlopen(urllib.request.Request(u, method='HEAD'), timeout=30):
-            return True
+        fetch(u, method='HEAD', timeout=30, tries=2)
+        return True
     except Exception:
         return False
 
@@ -69,8 +84,7 @@ def latest(model):
 
 
 def values(u):
-    with urllib.request.urlopen(u, timeout=120) as r:
-        g = eccodes.codes_new_from_message(r.read())
+    g = eccodes.codes_new_from_message(fetch(u))
     try:
         return eccodes.codes_get_values(g)
     finally:
